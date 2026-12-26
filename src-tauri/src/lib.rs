@@ -3953,16 +3953,33 @@ fn import_local_build(path: String) -> Result<Value, String> {
         return Ok(json!({"ok": false, "message": format!("Path not found: {}", target.display())}));
     }
     let exe = if target.is_dir() {
-        fs::read_dir(&target).ok().and_then(|mut entries| {
-            entries.find_map(|e| {
-                let p = e.ok()?.path();
-                if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("exe")).unwrap_or(false) { Some(p) } else { None }
+        let native_sh = ["linux/run.sh", "run.sh"]
+            .into_iter()
+            .map(|rel| target.join(rel))
+            .find(|p| p.is_file());
+        native_sh.or_else(|| {
+            fs::read_dir(&target).ok().and_then(|mut entries| {
+                entries.find_map(|e| {
+                    let p = e.ok()?.path();
+                    if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("exe")).unwrap_or(false) { Some(p) } else { None }
+                })
             })
         }).unwrap_or_else(|| target.clone())
     } else {
         target.clone()
     };
-    let name = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("local-build").to_string();
+    let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("local-build");
+    let name = if exe.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("run.sh")) {
+        let parent = exe.parent();
+        let parent_name = parent.and_then(|p| p.file_name()).and_then(|s| s.to_str());
+        if parent_name.is_some_and(|n| n.eq_ignore_ascii_case("linux")) {
+            parent.and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or(stem)
+        } else {
+            parent_name.unwrap_or(stem)
+        }
+    } else {
+        stem
+    }.to_string();
     if let Some(reason) = blocked_build_reason(&name, &name, exe.to_string_lossy().as_ref()) {
         return Ok(json!({"ok": false, "message": reason}));
     }

@@ -374,7 +374,11 @@
         return res;
       },
       import_local_build: async (folder = false) => {
-        const path = window.prompt(folder ? "Local build folder path" : "Local .exe path", "");
+        const isLinux = /linux/i.test((navigator.platform || "") + " " + (navigator.userAgent || ""));
+        const label = folder
+          ? "Local build folder path"
+          : (isLinux ? "Local executable or run.sh path" : "Local .exe path");
+        const path = window.prompt(label, "");
         if (!path) return { ok: false, message: "No path entered." };
         const res = await tauriInvoke("import_local_build", { path: path.trim() });
         if (res && res.ok) {

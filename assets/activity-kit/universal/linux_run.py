@@ -228,6 +228,14 @@ def builds_as_queue(config: dict, kit_root: Path) -> list:
     return rows
 
 
+def is_native_linux_build(info: dict, exe: Path) -> bool:
+    """True for native Linux builds (e.g. pengvin, linux/run.sh, ELF binaries) that run without Proton."""
+    if info.get("native") is True:
+        return True
+    name = exe.name.lower()
+    return bool(name) and not name.endswith(".exe")
+
+
 def build_paths(info: dict, name: str, builds_dir: Path):
     """(folder it runs in, its program), as builds\\_auto\\larp-env.ps1 and victory-env.ps1."""
     if info.get("launcher") not in (None, "", "auto"):
@@ -236,12 +244,21 @@ def build_paths(info: dict, name: str, builds_dir: Path):
         here = builds_dir / f"{name}-src"
         return here, here / str(info.get("exe", "")).replace("\\", "/")
     here = builds_dir / f"{name}-run"
+    if info.get("nativeExe"):
+        return here, here / str(info["nativeExe"]).replace("\\", "/")
+    if info.get("runExe"):
+        return here, here / str(info["runExe"]).replace("\\", "/")
+    for rel in ("linux/run.sh", "run.sh"):
+        cand = here / rel
+        if cand.is_file():
+            return here, cand
     return here, here / str(info.get("runExe", ""))
 
 
 def build_environment(info: dict, name: str, here: Path, builds_dir: Path, kit_root: Path, game_exe: Path,
-                      runtimes: Path | None = None) -> dict:
+                      runtimes: Path | None = None, native: bool = False) -> dict:
     """The settings of larp-env.ps1 / victory-env.ps1. The fair test's own values come after and win."""
+    fmt_path = (lambda p: str(p)) if native else wine_path
     prefix = info.get("envPrefix") or ("VICTORY" if info.get("family") == "victory" else "LARP")
     runtimes = runtimes or builds_dir / "runtimes"
     cache = builds_dir / "cache" / name
@@ -249,18 +266,18 @@ def build_environment(info: dict, name: str, here: Path, builds_dir: Path, kit_r
     if info.get("family") == "victory":
         home = builds_dir / "home" / name
         home.mkdir(parents=True, exist_ok=True)
-        values = {"HOME": wine_path(home), "CACHE_DIR": wine_path(cache), "GAME_DIR": wine_path(game_exe.parent),
+        values = {"HOME": fmt_path(home), "CACHE_DIR": fmt_path(cache), "GAME_DIR": fmt_path(game_exe.parent),
                   "RESOLUTION": "1920x1080", "DISPLAY": "windowed", "DLSS": "1", "DLSS_MODE": "quality",
-                  "FRAMEGEN": "0", "STREAMLINE_DIR": wine_path(runtimes / "streamline-full"),
-                  "FIDELITYFX_DIR": wine_path(runtimes / "fsr"), "PRELOAD_SCREEN": "0"}
+                  "FRAMEGEN": "0", "STREAMLINE_DIR": fmt_path(runtimes / "streamline-full"),
+                  "FIDELITYFX_DIR": fmt_path(runtimes / "fsr"), "PRELOAD_SCREEN": "0"}
         extra = {"LARP_CAPTION_DIAG": "1"}
     else:
-        values = {"CACHE_DIR": wine_path(cache), "FRAME_RATE": "60", "RESOLUTION": "1920x1080",
-                  "DLSS_PATH": wine_path(here / "dlss"), "FSR_PATH": wine_path(here / "fsr"),
-                  "STREAMLINE_DIR": wine_path(here / "streamline"), "SDL_PATH": wine_path(here), "UPSCALER": "dlss",
+        values = {"CACHE_DIR": fmt_path(cache), "FRAME_RATE": "60", "RESOLUTION": "1920x1080",
+                  "DLSS_PATH": fmt_path(here / "dlss"), "FSR_PATH": fmt_path(here / "fsr"),
+                  "STREAMLINE_DIR": fmt_path(here / "streamline"), "SDL_PATH": fmt_path(here), "UPSCALER": "dlss",
                   "UPSCALER_SCALE": "0.6667", "FRAME_GENERATION": "0", "NVPROFILE": "0",
                   "OWNED": "9PN4LLBR8RCH,9PLVSSH8849X",
-                  "MNK_BINDINGS": wine_path(kit_root / "builds" / "bindings.ini")}
+                  "MNK_BINDINGS": fmt_path(kit_root / "builds" / "bindings.ini")}
         if prefix != "LARP":
             values.update({"CONTROLS": "mnk", "NO_MODS": "1", "MFG_UNLOCKER": "0"})
         extra = {}
@@ -275,6 +292,7 @@ class Launch:
         self.name, self.info, self.game_exe = name, info, Path(game_exe)
         self.kit_root, self.builds_dir, self.proton = Path(kit_root), Path(builds_dir), Path(proton)
         self.here, self.exe = build_paths(info, name, self.builds_dir)
+        self.native = is_native_linux_build(info, self.exe)
         self.prefix = info.get("envPrefix") or ("VICTORY" if info.get("family") == "victory" else "LARP")
         self.compat = self.builds_dir / "proton" / name
         self.mangohud = bool(options.get("mangohud", True))
@@ -283,15 +301,30 @@ class Launch:
         self.extra = {str(k): str(v) for k, v in (options.get("environment") or {}).items()}
 
     def environment(self) -> dict:
-        self.compat.mkdir(parents=True, exist_ok=True)
-        return {**build_environment(self.info, self.name, self.here, self.builds_dir, self.kit_root, self.game_exe),
-                **self.extra,
-                "STEAM_COMPAT_DATA_PATH": str(self.compat), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
+        env = {**build_environment(self.info, self.name, self.here, self.builds_dir, self.kit_root, self.game_exe,
+                                   native=self.native),
+               **self.extra}
+        if not self.native:
+            self.compat.mkdir(parents=True, exist_ok=True)
+            env["STEAM_COMPAT_DATA_PATH"] = str(self.compat)
+            env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(self.steam)
+        return env
 
     def command(self, *arguments) -> list:
+        if self.native:
+            if self.exe.suffix.lower() == ".sh":
+                return ["bash", str(self.exe), *arguments]
+            return [str(self.exe), *arguments]
         return [str(self.proton), "run", str(self.exe), *arguments]
 
     def play(self, console: str) -> list:
+        if self.native:
+            game = str(self.game_exe)
+            if self.exe.suffix.lower() == ".sh":
+                return self.command(game)
+            if self.info.get("family") == "victory":
+                return self.command("run", game, "--console", console, "--execute")
+            return self.command("run", game, "--execute", "--console", console, "--", "-skipToIIS")
         game = wine_path(self.game_exe)
         if self.info.get("family") == "victory":
             return self.command("run", game, "--console", console, "--execute")
@@ -299,6 +332,8 @@ class Launch:
 
     def stop(self):
         """Ends every Windows process of the bench's own Proton folder (Wine's services outlive the game)."""
+        if self.native:
+            return
         for base in ("files", "dist"):
             server = self.proton.parent / base / "bin" / "wineserver"
             if server.is_file():
