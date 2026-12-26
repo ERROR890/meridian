@@ -132,21 +132,13 @@ fn base() -> Base {
 
 /// This PC for the cards of the Benchmarks page, under the names of a result's system specification.
 /// Empty when Windows gave no answer.
-#[tauri::command]
-pub(crate) async fn pc_spec() -> Value {
-    tokio::task::spawn_blocking(|| spec_of(&base())).await.unwrap_or_else(|_| serde_json::json!({}))
+pub(crate) fn pc_spec_sync() -> Value {
+    spec_of(&base())
 }
 
-#[tauri::command]
-pub(crate) async fn capture_readiness() -> Value {
-    #[cfg(target_os = "linux")]
-    return tokio::task::spawn_blocking(linux::readiness).await.unwrap_or(Value::Null);
-    #[cfg(not(target_os = "linux"))]
-    {
-        let state = crate::read_state();
-        let game = crate::active_project(&state).get("game").and_then(Value::as_str).unwrap_or_default();
-        serde_json::json!({"mayRecord": crate::session_user::may_record_frames(), "gameReady": Path::new(game).is_file()})
-    }
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_readiness() -> Value {
+    linux::readiness()
 }
 
 fn spec_of(base: &Base) -> Value {

@@ -239,7 +239,7 @@ function Get-Source($b) {
         $ref = if ($first -match 'refs/tags/(.+)$') { $Matches[1] } else { 'HEAD' }
     }
     $marker = Join-Path $src '.git\bench-ref'
-    if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq "$($b.Url) $ref")) {
+    if ($ref -ne 'HEAD' -and (Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq "$($b.Url) $ref")) {
         return @{ Ref = $ref; Commit = (& $git -C $src rev-parse HEAD).Trim() }
     }
     if (Test-Path $src) {

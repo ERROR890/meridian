@@ -3838,6 +3838,35 @@ fn slug_from_url(url: &str, ref_part: &str) -> String {
     if base.is_empty() { format!("build-{}", &digest[..6]) } else { format!("{}-{}", base, &digest[..6]) }
 }
 
+/// Normalizes a pasted Git or release URL into `(repo_url, reference)`.
+/// Strips `/releases`, `/releases/latest`, and `/releases/tag/<tag>` so release
+/// page URLs clone the repository and name the build after the repo, not "releases".
+fn normalize_build_entry(entry: &str) -> (String, String) {
+    let (raw_url, mut reference) = if let Some(pos) = entry.rfind('@') {
+        if pos > entry.find("://").map(|i| i + 3).unwrap_or(0) && !entry[pos + 1..].contains('/') {
+            (entry[..pos].to_string(), entry[pos + 1..].to_string())
+        } else {
+            (entry.to_string(), String::new())
+        }
+    } else {
+        (entry.to_string(), String::new())
+    };
+    let trimmed = raw_url.trim_end_matches('/');
+    let url = if let Some((repo, tag)) = trimmed.split_once("/releases/tag/") {
+        if reference.is_empty() && !tag.is_empty() {
+            reference = tag.trim_matches('/').to_string();
+        }
+        repo.to_string()
+    } else if let Some(repo) = trimmed.strip_suffix("/releases/latest") {
+        repo.to_string()
+    } else if let Some(repo) = trimmed.strip_suffix("/releases") {
+        repo.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    (url, reference)
+}
+
 #[tauri::command]
 fn add_builds_batch(text: String) -> Result<Value, String> {
     let mut st = read_state();
@@ -3854,15 +3883,7 @@ fn add_builds_batch(text: String) -> Result<Value, String> {
         let project = &mut st["projects"][idx];
         let kit = normalize_kit(project.get("test_kit").and_then(|v| v.as_str()).unwrap_or(KIT_KEY));
         for entry in &entries {
-            let (url, reference) = if let Some(pos) = entry.rfind('@') {
-                if pos > entry.find("://").map(|i| i + 3).unwrap_or(0) && !entry[pos + 1..].contains('/') {
-                    (entry[..pos].to_string(), entry[pos + 1..].to_string())
-                } else {
-                    (entry.clone(), String::new())
-                }
-            } else {
-                (entry.clone(), String::new())
-            };
+            let (url, reference) = normalize_build_entry(entry);
             let slug = slug_from_url(&url, &reference);
             let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or(&slug).trim_end_matches(".git").to_string();
             if let Some(reason) = blocked_build_reason(&slug, &name, &url) {
@@ -3873,15 +3894,7 @@ fn add_builds_batch(text: String) -> Result<Value, String> {
             project["run_queue"] = json!([]);
         }
         for entry in entries {
-            let (url, reference) = if let Some(pos) = entry.rfind('@') {
-                if pos > entry.find("://").map(|i| i + 3).unwrap_or(0) && !entry[pos + 1..].contains('/') {
-                    (entry[..pos].to_string(), entry[pos + 1..].to_string())
-                } else {
-                    (entry.clone(), String::new())
-                }
-            } else {
-                (entry.clone(), String::new())
-            };
+            let (url, reference) = normalize_build_entry(&entry);
             let slug = slug_from_url(&url, &reference);
             let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or(&slug).trim_end_matches(".git").to_string();
             let revision = if reference.is_empty() { "latest" } else { &reference };
@@ -4047,14 +4060,49 @@ fn delete_build(slug: String) -> Result<Value, String> {
         project["deleted_builds"].as_array_mut().into_iter().for_each(|deleted| deleted.push(json!(slug)));
     }
     let root = project_root(project);
+    let work = work_dir(project);
     if !root.as_os_str().is_empty() {
         found |= remove_catalog_rows(&root.join("builds").join("catalog.txt"), is_it);
     }
     if !found {
         return Ok(json!({"ok": false, "message": format!("There is no build named {slug} in this project.")}));
     }
+    // Delete Meridian-managed build directories and shader caches for this slug.
+    // Saved benchmark results and user-imported folders outside `work` are never touched.
+    if !work.as_os_str().is_empty() {
+        for suffix in ["-src", "-src.tmp", "-run"] {
+            let dir = work.join(format!("{slug}{suffix}"));
+            if dir.exists() {
+                let _ = fs::remove_dir_all(&dir);
+            }
+        }
+        if let Ok(entries) = fs::read_dir(&work) {
+            let broken_prefix = format!("{slug}-src.broken-").to_ascii_lowercase();
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if fname.starts_with(&broken_prefix) {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        let info = work.join("build-info").join(format!("{slug}.json"));
+        if info.is_file() {
+            let _ = fs::remove_file(&info);
+        }
+        let cache_root = work.join("freecam").join("cache");
+        if let Ok(entries) = fs::read_dir(&cache_root) {
+            let cache_prefix = format!("{slug}-").to_ascii_lowercase();
+            let exact = slug.to_ascii_lowercase();
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if fname == exact || fname.starts_with(&cache_prefix) {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+    }
     write_state(&st)?;
-    Ok(json!({"ok": true, "message": format!("Removed from Meridian: {}. Its files stay on this PC.", name)}))
+    Ok(json!({"ok": true, "message": format!("Removed {} and deleted its build files and shader caches.", name)}))
 }
 
 /// Removes the builds `is_it` picks from a kit's catalog. Comments and all other lines stay as they are.
@@ -7239,6 +7287,23 @@ fn startup_window_color(state: &Value, themes: &[Value]) -> Option<tauri::window
     parse_hex_color(bg)
 }
 
+#[tauri::command]
+async fn pc_spec() -> Value {
+    tokio::task::spawn_blocking(pc_info::pc_spec_sync).await.unwrap_or_else(|_| serde_json::json!({}))
+}
+
+#[tauri::command]
+async fn capture_readiness() -> Value {
+    #[cfg(target_os = "linux")]
+    return tokio::task::spawn_blocking(pc_info::linux_readiness).await.unwrap_or(Value::Null);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let state = read_state();
+        let game = active_project(&state).get("game").and_then(Value::as_str).unwrap_or_default();
+        serde_json::json!({"mayRecord": session_user::may_record_frames(), "gameReady": Path::new(game).is_file()})
+    }
+}
+
 pub fn run() {
     let mut startup = read_state();
     if select_freecam_on_launch(&mut startup) {
@@ -7271,8 +7336,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            pc_info::pc_spec,
-            pc_info::capture_readiness,
+            pc_spec,
+            capture_readiness,
             set_benchmark_console,
             freecam_run::freecam_state,
             freecam_run::start_recorder,
