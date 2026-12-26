@@ -20,6 +20,9 @@ mod family;
 mod fidelity;
 mod flight_backend;
 mod flight_frames;
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
+mod appimage;
 mod background;
 mod flight_load;
 mod flight_points;
@@ -140,6 +143,8 @@ fn state_path() -> PathBuf {
 }
 
 fn themes_dir() -> PathBuf {
+    // An AppImage is read-only.
+    if cfg!(not(windows)) && std::env::var_os("APPIMAGE").is_some() { return app_data_dir().join("themes"); }
     let base = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
@@ -4201,7 +4206,7 @@ fn explorer_command(target: &str, select: bool) -> Command {
 fn explorer_command(target: &str, select: bool) -> Command {
     let path = Path::new(target);
     let mut cmd = Command::new("xdg-open");
-    cmd.arg(if select { path.parent().unwrap_or(path) } else { path });
+    no_window(&mut cmd).arg(if select { path.parent().unwrap_or(path) } else { path });
     cmd
 }
 
@@ -5108,7 +5113,7 @@ fn no_window(cmd: &mut Command) -> &mut Command {
 
 #[cfg(not(windows))]
 fn no_window(cmd: &mut Command) -> &mut Command {
-    cmd
+    appimage::as_host(cmd)
 }
 
 #[cfg(windows)]
@@ -5118,7 +5123,7 @@ fn no_window_async(cmd: &mut tokio::process::Command) -> &mut tokio::process::Co
 
 #[cfg(not(windows))]
 fn no_window_async(cmd: &mut tokio::process::Command) -> &mut tokio::process::Command {
-    cmd
+    appimage::as_host_async(cmd)
 }
 
 /// Picks the queue item for `slug` (exact id first, then slug with the active kit) or the next queued item.
@@ -5332,7 +5337,7 @@ fn prepare_run_for_opts(slug: Option<String>, queue_mode: bool, heap_override: O
             return prepare_fail(item_id.as_deref(), "Linux Activity Kit runner (universal/run-linux.sh) not found in the Activity Kit folder.".to_string());
         }
         let mut command = tokio::process::Command::new("sh");
-        command.arg(&runner);
+        no_window_async(&mut command).arg(&runner);
         command
     };
     apply_family_env(&mut command, family);
@@ -7305,6 +7310,11 @@ async fn capture_readiness() -> Value {
 }
 
 pub fn run() {
+    // With NVIDIA's driver, WebKitGTK can show an empty window when it draws through DMA-BUF.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && Path::new("/proc/driver/nvidia/version").exists() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let mut startup = read_state();
     if select_freecam_on_launch(&mut startup) {
         let _ = write_state(&startup);

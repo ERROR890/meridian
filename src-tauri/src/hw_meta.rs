@@ -211,6 +211,8 @@ pub(crate) fn hidden_command(program: &Path) -> Command {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    #[cfg(not(windows))]
+    crate::appimage::as_host(&mut command);
     command
 }
 

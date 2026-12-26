@@ -78,6 +78,8 @@ meridian-audit --receipt <gate_receipt.json> --fair <fair.json>
 On Linux, build the verifier alone with `cargo build --release --locked --manifest-path audit/Cargo.toml`.
 Desktop support is experimental. Use [Activity Kit through Proton](assets/activity-kit/docs/LINUX.md) on Linux. Freecam requires Windows.
 
+**Linux AppImage (from v0.4.0-rc2, not tested on a real Linux PC yet):** `Meridian-<version>-linux-x86_64.AppImage` is the desktop app for glibc 2.35 or newer (Ubuntu 22.04, Fedora 36). Make it executable and start it. It keeps its data and the Activity Kit in `~/.local/share/benchmark-studio`. Setup, Freecam and in-app updates are Windows only: copy the builds from a Windows PC and download new versions by hand. The workflow `linux-appimage` builds it.
+
 On Benchmarks, **Queue console** applies to selected and queued runs in the current project. Pick Series S or Series X
 to override the defaults. Reset to defaults for Freecam Series S and the Activity Kit's configured profiles.
 The separate Freecam page and CLI keep their own selections. The startup checklist checks local tools and files.

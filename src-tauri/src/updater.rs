@@ -81,6 +81,12 @@ try {
 }
 "#;
 
+/// The signed update archive is a Windows program.
+fn only_on_windows() -> Result<(), String> {
+    if cfg!(windows) { return Ok(()); }
+    Err("In-app updates are for Windows. On Linux, download the new AppImage from GitHub Releases.".into())
+}
+
 fn error_text(err: impl std::fmt::Display) -> String {
     let text = err.to_string();
     if text.contains("404") || text.to_ascii_lowercase().contains("not found") {
@@ -175,6 +181,7 @@ fn helper_command(script: &Path, zip: &Path, target: &Path, exe: &Path, wait_pid
 
 #[tauri::command]
 pub(crate) async fn check_for_app_update(app: AppHandle) -> Result<Value, String> {
+    only_on_windows()?;
     let beta = crate::beta_updates_enabled(&crate::read_state());
     let channel = if beta { "beta" } else { "stable" };
     let endpoints = endpoints_for_channel(beta)?;
@@ -209,6 +216,7 @@ pub(crate) async fn check_for_app_update(app: AppHandle) -> Result<Value, String
 
 #[tauri::command]
 pub(crate) async fn install_app_update(app: AppHandle) -> Result<Value, String> {
+    only_on_windows()?;
     let state = app.state::<crate::AppState>();
     if app_is_busy(&state) { return Err(busy_message().into()); }
 
