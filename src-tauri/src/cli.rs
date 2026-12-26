@@ -11,11 +11,17 @@ use std::pin::Pin;
 use std::sync::LazyLock;
 
 const USAGE: &str = "Usage:
-  meridian-cli flight run --build <slug or name> [--console series-s|series-x] [--track <name>] [--mcp] [--json]
+  meridian-cli flight run --build <slug or name> [--console series-s|series-x] [--track <name>] [--repeat <1 to 10>] [--wait-idle] [--mcp] [--json]
   meridian-cli kit run --build <slug or name> [--console both|series-s|series-x] [--mcp] [--no-elevate] [--json]
   meridian-cli status [--run-id <id>] [--json]
   meridian-cli parity --run-id <id> [--json]
+  meridian-cli verify --zip <results ZIP of a flight> [--json]
   meridian-cli cache clean [--all | --build <slug or name>] [--dry-run] [--json]
+  meridian-cli info | builds | queue | tracks | runs [--build <slug or name>] [--limit <1 to 500>] [--json]
+
+`info` shows the active kit, the chosen track, the active run and how much is in Meridian. `builds`, `queue` and `tracks`
+list what Meridian has, `runs` the past runs with the ids for `status` and `parity`, newest first (20 without --limit).
+These five print a table to read. With --json they print one line of JSON as all others do.
 
 Prints one line of JSON. `flight run` and `kit run` print it when the run starts and end with the run.
 `flight run` flies Freecam once. `kit run` does the whole Activity Kit (Series S and Series X by default,
@@ -23,6 +29,10 @@ or one console) and leaves a results ZIP. On Windows, `kit run` prompts for admi
 from a non-admin shell so frame times and NVIDIA/RTSS/Process Lasso settings apply; pass --no-elevate to skip.
 --track is for this flight only: the name of a track or route as the Freecam page shows it, such as meridian-city.
 Without it the flight uses the one chosen in Meridian. Only flights along the same track or route can be compared.
+`verify` checks a results ZIP from anyone: whether files were changed, and whether the results follow from the raw frames.
+It ends with 1 when a check fails.
+--repeat flies that often, with the warm-up only before the first flight, so that the spread between equal runs shows.
+--wait-idle waits up to 10 minutes before each flight until other programs are quiet.
 `cache clean` deletes shader caches of builds that are no longer in Meridian or cannot run, and those not changed for
 30 days. --all takes the caches of every build, --build those of one. --dry-run only shows the sizes. Games, saves,
 builds and results always stay. The next run of a build makes its shaders again, so it takes longer to start.
@@ -45,17 +55,23 @@ fn refusal(exit: i32, code: &str, message: &str) -> Refusal {
 }
 
 fn mcp_disabled() -> Refusal {
-    refusal(REFUSED, "mcp_disabled", "Meridian does not let AI assistants start flights and kit runs. The user can allow it in Meridian under Settings.")
+    refusal(REFUSED, "mcp_disabled", "Meridian does not let AI assistants start flights and kit runs. The user can allow it in Meridian under CLI & MCP.")
 }
 
 #[derive(Debug, PartialEq)]
 enum Request {
-    Flight { build: String, console: Console, track: Option<String>, mcp: bool },
+    Flight { build: String, console: Console, track: Option<String>, repeats: u32, wait_idle: bool, mcp: bool },
     Kit { build: String, console: CliKitConsole, mcp: bool, no_elevate: bool, reply_file: Option<PathBuf> },
     Status { run_id: Option<String> },
     Parity { run_id: String },
+    Verify { zip: PathBuf },
     CleanCache { scope: Scope, dry_run: bool },
+    Show { what: Show, json: bool },
 }
+
+/// What can be listed.
+#[derive(Debug, PartialEq)]
+enum Show { Info, Builds, Queue, Tracks, Runs { build: Option<String>, limit: usize } }
 
 fn parse(args: &[String]) -> Result<Request, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -63,26 +79,32 @@ fn parse(args: &[String]) -> Result<Request, String> {
         [kind @ ("flight" | "kit"), "run", rest @ ..] => (*kind, rest),
         ["status", rest @ ..] => ("status", rest),
         ["parity", rest @ ..] => ("parity", rest),
+        ["verify", rest @ ..] => ("verify", rest),
         ["cache", "clean", rest @ ..] => ("cache", rest),
+        [what @ ("info" | "builds" | "queue" | "tracks" | "runs"), rest @ ..] => (*what, rest),
         _ => return Err("Unknown command.".into()),
     };
-    let (mut build, mut console, mut track, mut backend, mut run_id, mut reply_file) = (None, None, None, None, None, None);
-    let (mut mcp, mut no_elevate, mut all, mut dry_run) = (false, false, false, false);
+    let (mut build, mut console, mut track, mut backend, mut run_id, mut reply_file, mut zip, mut repeat, mut limit) = (None, None, None, None, None, None, None, None, None);
+    let (mut mcp, mut no_elevate, mut all, mut dry_run, mut wait_idle, mut as_json) = (false, false, false, false, false, false);
     let mut options = options.iter();
     while let Some(option) = options.next() {
-        // The output is always JSON. The option says so in scripts.
-        if *option == "--json" { continue; }
+        // The output of runs is always JSON. There the option only says so in scripts.
+        if *option == "--json" { as_json = true; continue; }
         if matches!((command, *option), ("flight" | "kit", "--mcp")) { mcp = true; continue; }
+        if matches!((command, *option), ("flight", "--wait-idle")) { wait_idle = true; continue; }
         if matches!((command, *option), ("kit", "--no-elevate")) { no_elevate = true; continue; }
         if matches!((command, *option), ("cache", "--all")) { all = true; continue; }
         if matches!((command, *option), ("cache", "--dry-run")) { dry_run = true; continue; }
         let slot = match (command, *option) {
-            ("flight" | "kit" | "cache", "--build") => &mut build,
+            ("flight" | "kit" | "cache" | "runs", "--build") => &mut build,
+            ("runs", "--limit") => &mut limit,
             ("flight" | "kit", "--console") => &mut console,
             ("flight", "--track") => &mut track,
             ("flight", "--backend") => &mut backend,
+            ("flight", "--repeat") => &mut repeat,
             ("kit", "--reply-file") => &mut reply_file,
             ("status" | "parity", "--run-id") => &mut run_id,
+            ("verify", "--zip") => &mut zip,
             _ => return Err(format!("Unknown option: {option}")),
         };
         let value = options.next().map(|value| value.trim()).filter(|value| !value.is_empty()).ok_or(format!("{option} needs a value."))?;
@@ -93,6 +115,12 @@ fn parse(args: &[String]) -> Result<Request, String> {
             build: build.ok_or("--build is missing.")?,
             console: console.map_or(Ok(Console::DEFAULT), |id| Console::parse(&id))?,
             track,
+            repeats: match repeat.as_deref().map(str::parse::<u32>) {
+                None => 1,
+                Some(Ok(count)) if (1..=freecam_run::MOST_REPEATS).contains(&count) => count,
+                Some(_) => return Err(format!("--repeat is a number from 1 to {}.", freecam_run::MOST_REPEATS)),
+            },
+            wait_idle,
             // Scripts for v0.3 may still say it. There is one flight program, so it changes nothing.
             mcp: match backend.as_deref() { None | Some("native") => mcp, Some(_) => return Err("--backend is native.".into()) },
         }),
@@ -104,6 +132,16 @@ fn parse(args: &[String]) -> Result<Request, String> {
             reply_file: reply_file.map(PathBuf::from),
         }),
         "status" => Ok(Request::Status { run_id }),
+        "info" => Ok(Request::Show { what: Show::Info, json: as_json }),
+        "builds" => Ok(Request::Show { what: Show::Builds, json: as_json }),
+        "queue" => Ok(Request::Show { what: Show::Queue, json: as_json }),
+        "tracks" => Ok(Request::Show { what: Show::Tracks, json: as_json }),
+        "runs" => Ok(Request::Show { json: as_json, what: Show::Runs { build, limit: match limit.as_deref().map(str::parse::<usize>) {
+            None => 20,
+            Some(Ok(count)) if (1..=500).contains(&count) => count,
+            Some(_) => return Err("--limit is a number from 1 to 500.".into()),
+        } } }),
+        "verify" => Ok(Request::Verify { zip: zip.ok_or("--zip is missing.")?.into() }),
         "cache" => Ok(Request::CleanCache {
             scope: match (all, build) {
                 (true, Some(_)) => return Err("Use --all or --build, not both.".into()),
@@ -142,9 +180,22 @@ pub fn cli_main(args: Vec<String>) -> i32 {
         Request::Kit { build, console, mcp, no_elevate, reply_file } => {
             run_kit(active_project(&state), &build, console, mcp, no_elevate, reply_file.as_deref())
         }
-        Request::Flight { build, console, track, .. } => fly(active_project(&state), &build, console, track),
+        Request::Flight { build, console, track, repeats, wait_idle, .. } => fly(active_project(&state), &build, console, track, repeats, wait_idle),
         Request::Status { run_id } => answer(status(run_record::runs(), &roots, run_id.as_deref())),
+        Request::Verify { zip } => {
+            let found = crate::verify::zip(&zip).map_err(|message| refusal(REFUSED, "no_report", &message));
+            let failed = found.as_ref().is_ok_and(|found| found["overall"] == "FAIL");
+            let exit = answer(found);
+            if failed { 1 } else { exit }
+        }
         Request::Parity { run_id } => answer(parity(run_record::runs(), &roots, &run_id)),
+        Request::Show { what, json } => match show(run_record::runs(), &state, &what) {
+            Ok(value) if !json => {
+                let _ = write!(std::io::stdout().lock(), "{}", table(&value));
+                0
+            }
+            result => answer(result),
+        },
         Request::CleanCache { scope, dry_run } => answer(clean_cache(run_record::runs(), &state, scope, dry_run)),
     }
 }
@@ -435,12 +486,12 @@ fn start_kit(sink: Arc<dyn EventSink>, mut prepared: PreparedRun, lock: Arc<RunL
 }
 
 /// Starts the flight, prints its id and stays until it ends.
-fn fly(project: &Value, build: &str, console: Console, track: Option<String>) -> i32 {
+fn fly(project: &Value, build: &str, console: Console, track: Option<String>, repeats: u32, wait_idle: bool) -> i32 {
     let runs = run_record::runs();
     let prepared = find_build(&project_builds(project), build).and_then(|(slug, name)| {
         // First the lock: the checks can change the driver.
         let lock = lock_for_run(runs)?;
-        let flight = freecam_run::prepare_for_cli(Arc::new(Stderr), slug.clone(), track.clone(), lock).map_err(|message| refusal(REFUSED, "preflight_failed", &message))?;
+        let flight = freecam_run::prepare_for_cli(Arc::new(Stderr), slug.clone(), track.clone(), repeats, wait_idle, lock).map_err(|message| refusal(REFUSED, "preflight_failed", &message))?;
         Ok((flight, new_runtime()?, slug, name))
     });
     let (flight, runtime, slug, name) = match prepared { Ok(parts) => parts, Err(refused) => return answer(Err(refused)) };
@@ -498,6 +549,100 @@ fn status(runs: &Runs, roots: &[PathBuf], id: Option<&str>) -> Result<Value, Ref
     Ok(answer)
 }
 
+/// What Meridian has, for reading only.
+fn show(runs: &Runs, state: &Value, what: &Show) -> Result<Value, Refusal> {
+    let project = active_project(state);
+    let routes = || {
+        let tool = crate::runner::find_tool(project, std::env::current_exe().ok().as_deref()).ok();
+        let routes = crate::routes::list(project, tool.as_ref().map(|tool| tool.exe.as_path()));
+        let chosen = crate::routes::chosen(project, &routes).map(|route| route.name);
+        (routes, chosen)
+    };
+    let kit = project["test_kit"].as_str().unwrap_or(KIT_KEY);
+    let kit = json!({"key": normalize_kit(kit), "name": kit_label(kit)});
+    let mut answer = match what {
+        Show::Info => json!({
+            "version": env!("CARGO_PKG_VERSION"), "kit": kit, "track": routes().1, "builds": project_builds(project).len(), "queued": queue_rows(project).len(),
+            "ai_may_start_runs": mcp_flights_allowed(state),
+            "active_run": runs.active().map(|run| json!({"run_id": run["run_id"], "kind": run["kind"], "build": run["build"], "console": run["console"], "phase": run["phase"]})),
+        }),
+        Show::Builds => json!({"kit": kit, "builds": project_builds(project).iter().map(|card| {
+            let mut row = json!({"slug": card["slug"], "name": card["name"], "revision": card["revision"], "status": card["status"], "queued": card["queued"]});
+            if card["blocked"] == true { row["status"] = json!("BLOCKED"); row["reason"] = card["unsafeReason"].clone(); }
+            row
+        }).collect::<Vec<_>>()}),
+        Show::Queue => json!({"kit": kit, "queue": queue_rows(project).iter().enumerate().map(|(at, item)| json!({
+            "position": at + 1, "slug": item["slug"], "name": item["name"], "revision": item["revision"], "kit": item["testKit"], "status": item["status"], "last_result": item["lastResult"],
+        })).collect::<Vec<_>>()}),
+        Show::Tracks => {
+            let (routes, chosen) = routes();
+            json!({"tracks": routes.iter().map(|route| json!({"name": route["name"], "kind": if route["track"] == true { "track" } else { "route" }, "zones": route["zones"],
+                "seconds": route["seconds"], "chosen": route["name"].as_str() == chosen.as_deref()})).collect::<Vec<_>>()})
+        }
+        Show::Runs { build, limit } => {
+            // A build that is no longer in Meridian can still have runs, so a name without a match is taken as it is.
+            let wanted = build.as_ref().map(|build| (build.clone(), find_build(&project_builds(project), build).map_or(build.clone(), |found| found.1)));
+            let rows = past_runs(runs, &flight_roots(state)).into_iter()
+                .filter(|row| wanted.as_ref().is_none_or(|(typed, name)| row["slug"] == typed.as_str() || (row["slug"].is_null() || typed == name) && row["build"] == name.as_str()));
+            json!({"runs": rows.take(*limit).collect::<Vec<_>>()})
+        }
+    };
+    answer["schema"] = json!(1);
+    clean_strings(&mut answer);
+    Ok(answer)
+}
+
+/// The flights with their results, and the kit runs that still have a record. Newest first.
+fn past_runs(runs: &Runs, roots: &[PathBuf]) -> Vec<Value> {
+    let mut rows: Vec<Value> = roots.iter().flat_map(|root| freecam::history(root)).map(|flight| {
+        let result = flight_result(&flight, Path::new(""));
+        json!({"run_id": flight["dir"].as_str().and_then(|dir| Path::new(dir).file_name()).map(|name| name.to_string_lossy()), "kind": "freecam", "slug": flight["slug"], "build": flight["build"],
+            "console": flight["console"], "track": result["track"], "started_utc": flight["started_utc"], "result": result["outcome"]["label"], "fps": result["fps"],
+            "low_1pct_fps": result["low_1pct_fps"], "gates": flight["check"]["overall"]})
+    }).collect();
+    rows.extend(runs.all().into_iter().filter(|record| record["kind"] == "kit").map(|record| json!({
+        "run_id": record["run_id"], "kind": "kit", "slug": null, "build": record["build"], "console": record["console"], "track": null, "started_utc": record["started_utc"],
+        "result": record["state"], "fps": record["result"]["fps"], "low_1pct_fps": null, "gates": record["gate_receipt"]["overall"]})));
+    rows.sort_by(|a, b| b["started_utc"].as_str().cmp(&a["started_utc"].as_str()));
+    rows
+}
+
+/// The columns of the tables from left to right. A new one goes to the end until it is here.
+const COLUMNS: [&str; 24] = ["position", "started_utc", "slug", "name", "build", "revision", "kind", "console", "kit", "track", "status", "result", "fps", "low_1pct_fps", "gates", "queued",
+    "zones", "seconds", "chosen", "last_result", "reason", "run_id", "version", "active_run"];
+
+/// The same answer for people: single values as lines, a list as a table.
+fn table(answer: &Value) -> String {
+    let cell = |value: &Value| match value {
+        Value::Null => "-".to_string(),
+        Value::Bool(yes) => if *yes { "yes" } else { "no" }.to_string(),
+        Value::Number(number) if number.is_f64() => format!("{:.1}", number.as_f64().unwrap_or(0.0)),
+        Value::String(text) => if text.is_empty() { "-".to_string() } else { text.clone() },
+        // The kit by its name, the active run by its id.
+        Value::Object(fields) => ["name", "run_id"].iter().find_map(|key| fields.get(*key)?.as_str()).unwrap_or("-").to_string(),
+        other => other.to_string(),
+    };
+    let mut out = String::new();
+    for (key, value) in answer.as_object().into_iter().flatten().filter(|(key, value)| *key != "schema" && !value.is_array()) {
+        out.push_str(&format!("{:<19}{}\n", key.replace('_', " "), cell(value)));
+    }
+    for (key, rows) in answer.as_object().into_iter().flatten().filter_map(|(key, value)| Some((key, value.as_array()?))) {
+        if rows.is_empty() { out.push_str(&format!("No {key}.\n")); continue; }
+        let mut names: Vec<&String> = Vec::new();
+        for name in rows.iter().filter_map(Value::as_object).flat_map(|row| row.keys()) { if !names.contains(&name) { names.push(name); } }
+        names.sort_by_key(|name| COLUMNS.iter().position(|known| known == name).unwrap_or(COLUMNS.len()));
+        let lines: Vec<Vec<String>> = std::iter::once(names.iter().map(|name| name.replace('_', " ").to_uppercase()).collect())
+            .chain(rows.iter().map(|row| names.iter().map(|name| cell(&row[name.as_str()])).collect())).collect();
+        let widths: Vec<usize> = (0..names.len()).map(|at| lines.iter().map(|line| line[at].chars().count()).max().unwrap_or(0)).collect();
+        for line in lines {
+            let text: Vec<String> = line.iter().zip(&widths).map(|(text, width)| format!("{text:<width$}")).collect();
+            out.push_str(text.join("  ").trim_end());
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Deletes shader caches, or only says how large they are. Neither while something runs: it would disturb the measurement.
 fn clean_cache(runs: &Runs, state: &Value, scope: Scope, dry_run: bool) -> Result<Value, Refusal> {
     let _lock = lock_for_run(runs)?;
@@ -547,16 +692,20 @@ mod tests {
 
     #[test]
     fn arguments_are_read_or_refused() {
-        assert_eq!(parse(&args("flight run --build larp --json")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, mcp: false }));
-        assert_eq!(parse(&args("flight run --console series-x --build larp")), Ok(Request::Flight { build: "larp".into(), console: Console::X, track: None, mcp: false }));
-        assert_eq!(parse(&args("flight run --build larp --mcp --json")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, mcp: true }));
-        assert_eq!(parse(&args("flight run --build larp --track meridian-city")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: Some("meridian-city".into()), mcp: false }));
+        assert_eq!(parse(&args("flight run --build larp --json")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, repeats: 1, wait_idle: false, mcp: false }));
+        assert_eq!(parse(&args("flight run --console series-x --build larp")), Ok(Request::Flight { build: "larp".into(), console: Console::X, track: None, repeats: 1, wait_idle: false, mcp: false }));
+        assert_eq!(parse(&args("flight run --build larp --mcp --json")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, repeats: 1, wait_idle: false, mcp: true }));
+        assert_eq!(parse(&args("flight run --build larp --track meridian-city")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: Some("meridian-city".into()), repeats: 1, wait_idle: false, mcp: false }));
+        assert_eq!(parse(&args("flight run --build larp --repeat 3 --wait-idle")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, repeats: 3, wait_idle: true, mcp: false }));
+        for wrong in ["flight run --build larp --repeat 0", "flight run --build larp --repeat 11", "flight run --build larp --repeat x", "kit run --build larp --wait-idle"] { assert!(parse(&args(wrong)).is_err(), "{wrong}"); }
         assert_eq!(parse(&args("kit run --build larp")), Ok(Request::Kit { build: "larp".into(), console: CliKitConsole::Both, mcp: false, no_elevate: false, reply_file: None }));
         assert_eq!(parse(&args("kit run --build larp --console both --no-elevate")), Ok(Request::Kit { build: "larp".into(), console: CliKitConsole::Both, mcp: false, no_elevate: true, reply_file: None }));
         assert_eq!(parse(&args("kit run --build larp --console series-x --mcp --reply-file r.txt")), Ok(Request::Kit { build: "larp".into(), console: CliKitConsole::One(Console::X), mcp: true, no_elevate: false, reply_file: Some(PathBuf::from("r.txt")) }));
-        assert_eq!(parse(&args("flight run --build larp --backend native")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, mcp: false }));
+        assert_eq!(parse(&args("flight run --build larp --backend native")), Ok(Request::Flight { build: "larp".into(), console: Console::S, track: None, repeats: 1, wait_idle: false, mcp: false }));
         assert_eq!(parse(&args("status --json")), Ok(Request::Status { run_id: None }));
         assert_eq!(parse(&args("parity --run-id a --json")), Ok(Request::Parity { run_id: "a".into() }));
+        assert_eq!(parse(&args("verify --zip a.zip")), Ok(Request::Verify { zip: "a.zip".into() }));
+        assert!(parse(&args("verify")).is_err() && parse(&args("status --zip a.zip")).is_err());
         assert_eq!(parse(&args("cache clean")), Ok(Request::CleanCache { scope: Scope::Inactive, dry_run: false }));
         assert_eq!(parse(&args("cache clean --all --dry-run --json")), Ok(Request::CleanCache { scope: Scope::All, dry_run: true }));
         assert_eq!(parse(&args("cache clean --dry-run --build larp-1")), Ok(Request::CleanCache { scope: Scope::Build("larp-1".into()), dry_run: true }));
@@ -566,6 +715,54 @@ mod tests {
             "kit", "kit run", "kit --build a", "kit run --build a --console ps5", "build run --build a", "kit run --build a --run-id b"] {
             assert!(parse(&args(wrong)).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn lists_are_asked_for_with_or_without_json() {
+        assert_eq!(parse(&args("info")), Ok(Request::Show { what: Show::Info, json: false }));
+        assert_eq!(parse(&args("queue --json")), Ok(Request::Show { what: Show::Queue, json: true }));
+        assert_eq!(parse(&args("runs")), Ok(Request::Show { what: Show::Runs { build: None, limit: 20 }, json: false }));
+        assert_eq!(parse(&args("runs --build larp --limit 3 --json")), Ok(Request::Show { what: Show::Runs { build: Some("larp".into()), limit: 3 }, json: true }));
+        for wrong in ["runs --limit 0", "runs --limit 501", "runs --limit x", "builds --build a", "queue --limit 3", "info all", "tracks --mcp"] { assert!(parse(&args(wrong)).is_err(), "{wrong}"); }
+    }
+
+    #[test]
+    fn meridian_shows_its_kit_builds_queue_and_runs() {
+        let dir = build_repairs::ScratchFolder::new("cli-show").unwrap();
+        let work = dir.0.join("work");
+        for (id, slug, fps) in [("20261224T100000Z-larp-1-series-s", "larp-1", 50.0), ("20261226T100000Z-other-2-series-x", "other-2", 61.26)] {
+            let folder = work.join("freecam").join(id);
+            fs::create_dir_all(&folder).unwrap();
+            let started = format!("{}-{}-{}T10:00:00Z", &id[..4], &id[4..6], &id[6..8]);
+            fs::write(folder.join("freecam.json"), json!({"slug": slug, "build": slug.to_uppercase(), "console": &id[id.len() - 8..], "started_utc": started, "complete": true, "comparable": true,
+                "measured": {"fps": fps, "low_1pct_fps": 30.0}, "check": {"overall": "PASS"}}).to_string()).unwrap();
+        }
+        let state = json!({"active_project": 0, "mcp_flights": true, "projects": [{"build_dir": work, "test_kit": "freecam", "local_builds": [{"slug": "larp-1", "name": "Mine", "exe": r"D:\x\larp.exe"}],
+            "run_queue": [{"id": "q", "slug": "larp-1", "name": "Mine", "test_kit": "activity-kit", "paused": true}]}]});
+        let runs = Runs::new(dir.0.join("runs"));
+        let lock = runs.acquire().unwrap();
+        let kit = runs.begin("k", "kit", "Mine", Some("both"), "2026-12-25T10:00:00Z");
+        kit.set(json!({"result": {"fps": 58.5}, "gate_receipt": {"overall": "HOLD"}}));
+        kit.finish("completed", "");
+        drop(lock);
+
+        let info = show(&runs, &state, &Show::Info).unwrap();
+        assert_eq!((&info["kit"]["key"], &info["builds"], &info["queued"], &info["ai_may_start_runs"], &info["active_run"]), (&json!("freecam"), &json!(1), &json!(1), &json!(true), &Value::Null));
+        assert!(table(&info).contains("Freecam (Default)"));
+        let queue = show(&runs, &state, &Show::Queue).unwrap();
+        assert_eq!((&queue["queue"][0]["name"], &queue["queue"][0]["kit"], &queue["queue"][0]["status"]), (&json!("Mine"), &json!("Activity Kit"), &json!("Paused")));
+        assert_eq!(show(&runs, &state, &Show::Builds).unwrap()["builds"][0]["slug"], "larp-1");
+
+        let ids = |build: Option<&str>, limit| show(&runs, &state, &Show::Runs { build: build.map(str::to_string), limit }).unwrap()["runs"].as_array().unwrap().iter()
+            .map(|row| row["run_id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(None, 20), ["20261226T100000Z-other-2-series-x", "k", "20261224T100000Z-larp-1-series-s"]);
+        assert_eq!(ids(None, 1).len(), 1);
+        assert_eq!(ids(Some("larp-1"), 20), ["k", "20261224T100000Z-larp-1-series-s"]);
+        assert_eq!(ids(Some("other-2"), 20), ["20261226T100000Z-other-2-series-x"], "a build that is no longer in Meridian");
+        let all = show(&runs, &state, &Show::Runs { build: None, limit: 20 }).unwrap();
+        assert!(!all.to_string().contains(r"D:\"), "{all}");
+        assert!(table(&all).lines().next().unwrap().contains("RUN ID") && table(&all).contains("61.3"));
+        assert_eq!(table(&json!({"schema": 1, "queue": []})), "No queue.\n");
     }
 
     #[test]

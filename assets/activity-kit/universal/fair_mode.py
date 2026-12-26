@@ -67,6 +67,19 @@ def fair_env(kit_root: Path, prefixes, console: str, restore=()):
     return out
 
 
+def known_restores(info: dict, build: str, prefixes):
+    """Switches that a build is known not to take: it gets its own default back from the start (Get-FairKnownRestores).
+
+    TEMPORARY WORKAROUND for QFV: ASYNC_PIPELINES=0 waits for shaders without a limit. QFV v0.4.0 then never finishes
+    the first frame of the world and ends itself after 30 s. Remove this once QFV has fixed that freeze.
+    """
+    repo = re.sub(r"\.git$", "", str(info.get("source") or "").rstrip("/")).rsplit("/", 1)[-1].lower()
+    if repo != "qfv" and "qfv" not in re.split(r"[^a-z0-9]", build.lower()):
+        return []
+    return [{"switch": f"{p}_ASYNC_PIPELINES", "pass": "all",
+             "why": "temporary workaround: QFV freezes at the start of the world with it"} for p in prefixes]
+
+
 def fair_forced(kit_root: Path, prefixes, console: str):
     """The switches a crash search may restore (Get-FairForced)."""
     return [e.split("=", 1)[0] for e in fair_env(kit_root, prefixes, console)
@@ -566,7 +579,7 @@ class FairRun:
     """One build on one console. run(entry) runs a pass, and on a failure looks for the switch behind it."""
 
     def __init__(self, kit_root: Path, console: str, prefixes, rt_kind: str, log_dir: Path, run_pass, log,
-                 restore=(), restore_why="found on an earlier run"):
+                 restore=(), restore_why="found on an earlier run", known=()):
         self.kit_root = Path(kit_root)
         self.console = console
         self.prefixes = list(prefixes)
@@ -576,6 +589,10 @@ class FairRun:
         self.log = log
         self.restored = [r for r in restore if r]
         self.restores = [{"switch": r, "pass": "all", "why": restore_why} for r in self.restored]
+        for row in known:
+            if row["switch"] not in self.restored:
+                self.restored.append(row["switch"])
+                self.restores.append(dict(row))
         self.own = False
         self.oom = None                 # why the memory watchdog stopped this console's run
         self.compile_retries = 0
@@ -609,6 +626,9 @@ class FairRun:
             e["ray_tracing"] = f"{self.console} console settings"
         return e
 
+    def pass_environment(self, base):
+        return self._entry(base, base["tag"], self.restored)["environment"]
+
     def _bench(self, base, tag, restore, duration=None, shot=None):
         entry = self._entry(base, tag, restore, duration, shot)
         run_dir = Path(entry["_run_dir"])
@@ -640,7 +660,8 @@ class FairRun:
             ok = False
         return ok, summary
 
-    def _culprit(self, base, tag):
+    def _culprit(self, base, tag, failure):
+        """A proven switch, None when defaults fail, or an empty string when inconclusive."""
         remaining = [s for s in fair_forced(self.kit_root, self.prefixes, self.console) if s not in self.restored]
         if not remaining:
             return None
@@ -656,7 +677,17 @@ class FairRun:
                 remaining = [s for s in remaining if s not in half]
             if self.oom:
                 return None
-        return remaining[0]
+        # A warm cache can make every probe pass. Confirm both sides of the diagnosis.
+        candidate = remaining[0]
+        if base.get("linux"):
+            passed, control = self._bench(base, f"{tag}-control", self.restored, 120, 120)
+            if passed or self.oom or any(bool(control.get(k)) != bool(failure.get(k))
+                                         for k in ("reached_world", "crashed")):
+                return ""
+            passed, _ = self._bench(base, f"{tag}-confirm", self.restored + [candidate], 120, 120)
+            if not passed:
+                return ""
+        return candidate
 
     def _still_compiling(self, summary: dict, tag: str, run_dir: Path):
         """Why a failed pass was only its first shaders being made (no switch to blame), or None."""
@@ -675,6 +706,7 @@ class FairRun:
         tag = base["tag"]
         summary = None
         _round = 0
+        retried_black = False
         while _round < 4:
             _round += 1
             ok, summary = self._bench(base, tag, self.restored)
@@ -683,6 +715,11 @@ class FairRun:
             if self.oom:
                 self.log(f"{tag} ran the PC out of memory (stopped by the watchdog): that is this console's result, no probes")
                 return summary
+            if base.get("linux") and summary.get("reached_world") and not summary.get("crashed") and not retried_black:
+                retried_black = True
+                self.log(f"{tag} black picture: retrying unchanged settings with the cache kept")
+                _round -= 1
+                continue
             why = self._still_compiling(summary, tag, base["_run_dir"])
             if why:
                 self.compile_retries += 1
@@ -691,10 +728,17 @@ class FairRun:
                 continue
             self.log(f"{tag} crashed, never reached the world or drew a black picture: looking for the cause")
             if not self.own:
-                c = self._culprit(base, tag)
+                c = self._culprit(base, tag, summary)
                 if self.oom:
                     self.log("a probe ran the PC out of memory (stopped by the watchdog): that is this console's result")
                     return summary
+                if c == "":
+                    self.log("  inconclusive probes, keeping all settings and rerunning the original pass")
+                    passed, result = self._bench(base, tag, self.restored)
+                    if not passed and not self.oom and result.get("reached_world") and not result.get("crashed"):
+                        raise RuntimeError(f"{tag}: black picture persisted, no switch was isolated. "
+                                           "Inspect the screenshots and shader log before retrying.")
+                    return result
                 if c:
                     self.log(f"  it can't take the fair value of {c}: back to the build's own default, pass runs again")
                     self.restored.append(c)

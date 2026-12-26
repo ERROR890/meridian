@@ -17,9 +17,16 @@ mod cache_clean;
 mod cli;
 mod console;
 mod family;
+mod fidelity;
 mod flight_backend;
+mod flight_frames;
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
+mod appimage;
+mod background;
 mod flight_load;
 mod flight_points;
+mod flight_report;
 mod freecam;
 mod flight_zip;
 mod freecam_run;
@@ -30,8 +37,11 @@ mod kit_runner;
 mod memguard;
 mod nv_heap;
 mod outcome;
+#[cfg(target_os = "linux")]
+mod linux_setup;
 mod pc_info;
 mod preflight;
+mod quality;
 mod receipt;
 mod routes;
 mod run_record;
@@ -40,6 +50,7 @@ mod saved_paths;
 mod session_user;
 mod setup_script;
 mod updater;
+mod verify;
 
 pub use cli::cli_main;
 pub use integrity::audit_cli_main;
@@ -134,6 +145,8 @@ fn state_path() -> PathBuf {
 }
 
 fn themes_dir() -> PathBuf {
+    // An AppImage is read-only.
+    if cfg!(not(windows)) && std::env::var_os("APPIMAGE").is_some() { return app_data_dir().join("themes"); }
     let base = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
@@ -1054,6 +1067,12 @@ fn project_disk_guard_gb(project: &Value) -> f64 {
 /// Every outbound telemetry send, upload, analytics call, crash report or heartbeat must check telemetry_enabled first.
 fn telemetry_enabled(state: &Value) -> bool {
     state.get("telemetry_enabled").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// The full path of a program in Meridian's own folder, or an empty text when it is not there.
+fn tool_beside(name: &str) -> String {
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))))
+        .filter(|path| path.is_file()).map(|path| display_path(&path)).unwrap_or_default()
 }
 
 /// If meridian-mcp may start flights and kit runs. Off until the user turns it on.
@@ -2905,6 +2924,9 @@ fn summary_results_screen(data: &ResultZip, stem: &str, preset: &str) -> Value {
     if let Some(mb) = vram_mb { spec.insert("GPU Memory (MB)".to_string(), json!(mb.round() as i64)); }
     put_text(&mut spec, "GPU Driver Version", &gpu_driver);
     put_text(&mut spec, "GPU Power Limit", &hw_meta::power_label(&recorded_hw).unwrap_or_default());
+    put_text(&mut spec, "Memory Speed", &recorded_hw.ram_speed_mts.map(|speed| format!("{speed} MT/s")).unwrap_or_default());
+    put_text(&mut spec, "Memory Modules", recorded_hw.ram_modules.as_deref().unwrap_or(""));
+    put_text(&mut spec, "Memory Timings (typed by the user)", recorded_hw.memory_timings.as_deref().unwrap_or(""));
     put_text(&mut spec, "System Manufacturer", recorded_hw.system_manufacturer.as_deref().unwrap_or(""));
     put_text(&mut spec, "System Model", recorded_hw.system_model.as_deref().unwrap_or(""));
     put_text(&mut spec, "CPU Model", &json_text(data.pc_info.get("cpu")));
@@ -3007,7 +3029,7 @@ fn merge_recorded_hw_spec(screen: &mut serde_json::Map<String, Value>, synthesiz
     let Some(synth_spec) = synthesized.get("systemSpecification").and_then(|v| v.as_object()) else { return; };
     let spec = screen.entry("systemSpecification".to_string()).or_insert_with(|| json!({}));
     let Some(spec) = spec.as_object_mut() else { return; };
-    for key in ["GPU Power Limit", "System Manufacturer", "System Model"] {
+    for key in ["GPU Power Limit", "Memory Speed", "Memory Modules", "Memory Timings (typed by the user)", "System Manufacturer", "System Model"] {
         let missing = spec.get(key).map(|v| v.is_null()).unwrap_or(true);
         if missing {
             if let Some(value) = synth_spec.get(key).filter(|v| !v.is_null()) {
@@ -3344,6 +3366,9 @@ fn settings_data(state: &Value, project: &Value) -> Value {
         "diskGuardMinFreeGb": RUN_MIN_FREE_GB,
         "telemetry_enabled": telemetry_enabled(state),
         "mcp_flights": mcp_flights_allowed(state),
+        "memory_timings": state["memory_timings"].as_str().unwrap_or(""),
+        "cliPath": tool_beside("meridian-cli"),
+        "mcpPath": tool_beside("meridian-mcp"),
         "beta_updates": beta_updates_enabled(state),
         "animate_launcher": true,
         "update_channel": if beta_updates_enabled(state) { "beta" } else { "stable" },
@@ -3458,6 +3483,8 @@ fn full_state(project: &Value, state: &Value, live: Value, status: &str) -> Valu
             "testKit": test_kit,
             "testKitKey": kit_key,
             "testKitOptions": ["Freecam (Default)", KIT_LABEL],
+            "benchmarkConsole": project.get("benchmark_console").and_then(Value::as_str).unwrap_or(""),
+            "platform": std::env::consts::OS,
             "buildDir": project.get("build_dir").and_then(|v| v.as_str()).unwrap_or(""),
             "game": project.get("game").and_then(|v| v.as_str()).unwrap_or(""),
         },
@@ -3695,6 +3722,8 @@ fn save_project_settings(payload: Value, state: State<'_, AppState>) -> Result<V
                     ok_msg = format!("Run disk guard: {:.0} GB", limit);
                 }
                 "telemetry_enabled" => {}
+                // Of the PC, so for all projects.
+                "memory_timings" => st["memory_timings"] = json!(value.as_str().and_then(hw_meta::clean_timings).unwrap_or_default()),
                 _ => {
                     st["projects"][idx][key.as_str()] = value.clone();
                 }
@@ -3830,6 +3859,35 @@ fn slug_from_url(url: &str, ref_part: &str) -> String {
     if base.is_empty() { format!("build-{}", &digest[..6]) } else { format!("{}-{}", base, &digest[..6]) }
 }
 
+/// Normalizes a pasted Git or release URL into `(repo_url, reference)`.
+/// Strips `/releases`, `/releases/latest`, and `/releases/tag/<tag>` so release
+/// page URLs clone the repository and name the build after the repo, not "releases".
+fn normalize_build_entry(entry: &str) -> (String, String) {
+    let (raw_url, mut reference) = if let Some(pos) = entry.rfind('@') {
+        if pos > entry.find("://").map(|i| i + 3).unwrap_or(0) && !entry[pos + 1..].contains('/') {
+            (entry[..pos].to_string(), entry[pos + 1..].to_string())
+        } else {
+            (entry.to_string(), String::new())
+        }
+    } else {
+        (entry.to_string(), String::new())
+    };
+    let trimmed = raw_url.trim_end_matches('/');
+    let url = if let Some((repo, tag)) = trimmed.split_once("/releases/tag/") {
+        if reference.is_empty() && !tag.is_empty() {
+            reference = tag.trim_matches('/').to_string();
+        }
+        repo.to_string()
+    } else if let Some(repo) = trimmed.strip_suffix("/releases/latest") {
+        repo.to_string()
+    } else if let Some(repo) = trimmed.strip_suffix("/releases") {
+        repo.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    (url, reference)
+}
+
 #[tauri::command]
 fn add_builds_batch(text: String) -> Result<Value, String> {
     let mut st = read_state();
@@ -3846,15 +3904,7 @@ fn add_builds_batch(text: String) -> Result<Value, String> {
         let project = &mut st["projects"][idx];
         let kit = normalize_kit(project.get("test_kit").and_then(|v| v.as_str()).unwrap_or(KIT_KEY));
         for entry in &entries {
-            let (url, reference) = if let Some(pos) = entry.rfind('@') {
-                if pos > entry.find("://").map(|i| i + 3).unwrap_or(0) && !entry[pos + 1..].contains('/') {
-                    (entry[..pos].to_string(), entry[pos + 1..].to_string())
-                } else {
-                    (entry.clone(), String::new())
-                }
-            } else {
-                (entry.clone(), String::new())
-            };
+            let (url, reference) = normalize_build_entry(entry);
             let slug = slug_from_url(&url, &reference);
             let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or(&slug).trim_end_matches(".git").to_string();
             if let Some(reason) = blocked_build_reason(&slug, &name, &url) {
@@ -3865,15 +3915,7 @@ fn add_builds_batch(text: String) -> Result<Value, String> {
             project["run_queue"] = json!([]);
         }
         for entry in entries {
-            let (url, reference) = if let Some(pos) = entry.rfind('@') {
-                if pos > entry.find("://").map(|i| i + 3).unwrap_or(0) && !entry[pos + 1..].contains('/') {
-                    (entry[..pos].to_string(), entry[pos + 1..].to_string())
-                } else {
-                    (entry.clone(), String::new())
-                }
-            } else {
-                (entry.clone(), String::new())
-            };
+            let (url, reference) = normalize_build_entry(&entry);
             let slug = slug_from_url(&url, &reference);
             let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or(&slug).trim_end_matches(".git").to_string();
             let revision = if reference.is_empty() { "latest" } else { &reference };
@@ -4003,7 +4045,14 @@ fn remove_queue_item(id: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn delete_build(slug: String) -> Result<Value, String> {
+async fn delete_build(slug: String, state: State<'_, AppState>) -> Result<Value, String> {
+    // A run or a build may use the files.
+    let held = match cache_clean::hold(&state) { Ok(held) => held, Err(message) => return Ok(json!({"ok": false, "message": message})) };
+    // Builds have several GB, which would freeze the window.
+    tokio::task::spawn_blocking(move || { let _held = held; remove_build(&slug) }).await.map_err(|err| err.to_string())?
+}
+
+fn remove_build(slug: &str) -> Result<Value, String> {
     let slug = slug.trim();
     if slug.is_empty() { return Ok(json!({"ok": false, "message": "Select a build first."})); }
     let is_it = |id: &str| id.trim().eq_ignore_ascii_case(slug);
@@ -4031,7 +4080,7 @@ fn delete_build(slug: String) -> Result<Value, String> {
             _ => {}
         }
     }
-    // Its files stay, so without this mark the list would find it again.
+    // Files can be left, so without this mark the list would find it again.
     if listed && !is_deleted_build(project, slug) {
         if !project["deleted_builds"].is_array() {
             project["deleted_builds"] = json!([]);
@@ -4039,14 +4088,19 @@ fn delete_build(slug: String) -> Result<Value, String> {
         project["deleted_builds"].as_array_mut().into_iter().for_each(|deleted| deleted.push(json!(slug)));
     }
     let root = project_root(project);
+    let work = work_dir(project);
     if !root.as_os_str().is_empty() {
         found |= remove_catalog_rows(&root.join("builds").join("catalog.txt"), is_it);
     }
     if !found {
         return Ok(json!({"ok": false, "message": format!("There is no build named {slug} in this project.")}));
     }
+    // First the list: when it cannot be written, no file goes.
     write_state(&st)?;
-    Ok(json!({"ok": true, "message": format!("Removed from Meridian: {}. Its files stay on this PC.", name)}))
+    let left = cache_clean::delete_build_files(&st, &work, slug);
+    let message = if left.is_empty() { format!("Removed {name} with its build files and shader caches.") }
+        else { format!("Removed {name}. These could not be deleted or are in use by another build: {}.", left.join(", ")) };
+    Ok(json!({"ok": true, "message": message}))
 }
 
 /// Removes the builds `is_it` picks from a kit's catalog. Comments and all other lines stay as they are.
@@ -4145,7 +4199,7 @@ fn explorer_command(target: &str, select: bool) -> Command {
 fn explorer_command(target: &str, select: bool) -> Command {
     let path = Path::new(target);
     let mut cmd = Command::new("xdg-open");
-    cmd.arg(if select { path.parent().unwrap_or(path) } else { path });
+    no_window(&mut cmd).arg(if select { path.parent().unwrap_or(path) } else { path });
     cmd
 }
 
@@ -5052,7 +5106,7 @@ fn no_window(cmd: &mut Command) -> &mut Command {
 
 #[cfg(not(windows))]
 fn no_window(cmd: &mut Command) -> &mut Command {
-    cmd
+    appimage::as_host(cmd)
 }
 
 #[cfg(windows)]
@@ -5062,7 +5116,7 @@ fn no_window_async(cmd: &mut tokio::process::Command) -> &mut tokio::process::Co
 
 #[cfg(not(windows))]
 fn no_window_async(cmd: &mut tokio::process::Command) -> &mut tokio::process::Command {
-    cmd
+    appimage::as_host_async(cmd)
 }
 
 /// Picks the queue item for `slug` (exact id first, then slug with the active kit) or the next queued item.
@@ -5185,12 +5239,14 @@ fn prepare_run_for_opts(slug: Option<String>, queue_mode: bool, heap_override: O
     let explicit_profile = match cli_console {
         Some(CliKitConsole::Both) => None,
         Some(CliKitConsole::One(console)) => Some(console.id().to_string()),
-        None => bench_profile.as_ref()
+        None => project.get("benchmark_console").and_then(Value::as_str)
+            .and_then(|s| freecam::Console::parse(s).ok()).map(|c| c.id().to_string())
+            .or_else(|| bench_profile.as_ref()
             .and_then(|p| p.get("profile").or_else(|| p.get("kit_profile")).or_else(|| p.get("kitProfile")))
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
             .or_else(|| project.get("kit_profile").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
-            .map(normalize_profile),
+            .map(normalize_profile)),
     };
     let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(&target_slug).to_string();
     let revision = item.get("revision").and_then(|v| v.as_str()).unwrap_or("latest").to_string();
@@ -5274,7 +5330,7 @@ fn prepare_run_for_opts(slug: Option<String>, queue_mode: bool, heap_override: O
             return prepare_fail(item_id.as_deref(), "Linux Activity Kit runner (universal/run-linux.sh) not found in the Activity Kit folder.".to_string());
         }
         let mut command = tokio::process::Command::new("sh");
-        command.arg(&runner);
+        no_window_async(&mut command).arg(&runner);
         command
     };
     apply_family_env(&mut command, family);
@@ -5832,7 +5888,12 @@ fn zip_archive_ready(path: &Path) -> bool {
     }
 }
 
-/// Adds hw-meta.json (GPU power limits, system maker and model) to a finished results ZIP.
+/// What a run was measured on: the graphics card's power limit now, the memory, and the timings the user typed.
+pub(crate) fn run_hardware(state: &Value) -> hw_meta::HwMeta {
+    hw_meta::HwMeta { memory_timings: state["memory_timings"].as_str().and_then(hw_meta::clean_timings), ..hw_meta::now() }
+}
+
+/// Adds hw-meta.json (GPU power limits, memory, system maker and model) to a finished results ZIP.
 /// Works on a copy that replaces the ZIP only once written, so a failure leaves it untouched.
 /// Returns Ok(false) when the ZIP already has one.
 fn append_hw_meta(zip_path: &Path) -> Result<bool, String> {
@@ -5845,7 +5906,7 @@ fn append_hw_meta(zip_path: &Path) -> Result<bool, String> {
         });
         if present { return Ok(false); }
     }
-    let json = serde_json::to_vec_pretty(&hw_meta::cached()).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&run_hardware(&read_state())).map_err(|e| e.to_string())?;
     let tmp = PathBuf::from(format!("{}.hwmeta.tmp", zip_path.to_string_lossy()));
     fs::copy(zip_path, &tmp).map_err(|e| e.to_string())?;
     let written = (|| -> Result<(), String> {
@@ -6180,7 +6241,7 @@ async fn run_task_loop(ctx: RunContext, first_child: tokio::process::Child, firs
             if !tried.insert(candidate_id.clone().unwrap_or_default()) { break; }
             if item_kit(project, &next_item) == "freecam" {
                 let state = app.state::<AppState>();
-                match freecam_run::start_selected_flight(app.clone(), &*state, next_item, true).await {
+                match freecam_run::start_selected_flight(app.clone(), &*state, next_item, true, benchmark_console(project)).await {
                     Ok(started) if started.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                         // The flight continues the queue when it ends.
                         return complete;
@@ -6373,14 +6434,15 @@ async fn spawn_run_inner(app: AppHandle, state: &State<'_, AppState>, slug: Opti
     if kit == "freecam" {
         if let Ok(mut q) = state.queue_running.lock() { *q = queue_mode; }
         if let Ok(mut ab) = state.abort_flag.lock() { *ab = false; }
-        match freecam_run::start_selected_flight(app.clone(), &*state, item, queue_mode).await {
+        let console = benchmark_console(active_project(&st));
+        match freecam_run::start_selected_flight(app.clone(), &*state, item, queue_mode, console).await {
             Ok(started) if started.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                 let name = started.get("name").and_then(|v| v.as_str()).unwrap_or("build").to_string();
                 let running = state.job_status.lock().ok().map(|status| status.clone())
                     .filter(|status| status.get("running").and_then(|v| v.as_bool()).unwrap_or(false));
                 let live = running.unwrap_or_else(|| json!({
                     "state": "FREECAM", "running": true, "elapsed": 0.0, "scene": "Starting",
-                    "retry": "", "frametime": "-", "draws": "-", "fps": "-", "vram": "-", "label": format!("Freecam {}", freecam::Console::DEFAULT.label())
+                    "retry": "", "frametime": "-", "draws": "-", "fps": "-", "vram": "-", "label": format!("Freecam {}", console.label())
                 }));
                 let st = read_state();
                 return Ok(json!({
@@ -6479,6 +6541,29 @@ async fn spawn_run_inner(app: AppHandle, state: &State<'_, AppState>, slug: Opti
         "message": format!("Running {}", name),
         "state": full_state(active_project(&st), &st, status_value, "Running"),
     }))
+}
+
+fn benchmark_console(project: &Value) -> freecam::Console {
+    project.get("benchmark_console").and_then(Value::as_str)
+        .and_then(|v| freecam::Console::parse(v).ok()).unwrap_or(freecam::Console::DEFAULT)
+}
+
+#[tauri::command]
+fn set_benchmark_console(state: State<'_, AppState>, console: String) -> Result<(), String> {
+    let _lock = run_record::lock_for_app()?;
+    if state.job_pid.lock().map_err(|_| "Run unavailable")?.is_some()
+        || *state.queue_running.lock().map_err(|_| "Queue unavailable")?
+        || *state.build_active.lock().map_err(|_| "Build unavailable")? {
+        return Err("Wait for the current build or queue to finish.".into());
+    }
+    let mut st = read_state();
+    let idx = active_index(&st);
+    st["projects"][idx]["benchmark_console"] = if console.is_empty() {
+        Value::Null
+    } else {
+        json!(freecam::Console::parse(&console)?.id())
+    };
+    write_state(&st)
 }
 
 #[tauri::command]
@@ -7166,6 +7251,7 @@ fn preview_driver(window: tauri::WebviewWindow, dir: PathBuf) {
             ("queue", "nova-blue", "02_queue.png"),
             ("results", "nova-blue", "03_results.png"),
             ("gates", "nova-blue", "04_gates_logs.png"),
+            ("tools", "nova-blue", "05_cli_mcp.png"),
             ("settings", "nova-blue", "06_settings.png"),
             ("benchmarks", "blue-pink", "07_benchmarks_luna.png"),
             ("benchmarks", "orchid", "08_benchmarks_orchid.png"),
@@ -7205,7 +7291,29 @@ fn startup_window_color(state: &Value, themes: &[Value]) -> Option<tauri::window
     parse_hex_color(bg)
 }
 
+#[tauri::command]
+async fn pc_spec() -> Value {
+    tokio::task::spawn_blocking(pc_info::pc_spec_sync).await.unwrap_or_else(|_| serde_json::json!({}))
+}
+
+#[tauri::command]
+async fn capture_readiness() -> Value {
+    #[cfg(target_os = "linux")]
+    return tokio::task::spawn_blocking(linux_setup::readiness).await.unwrap_or(Value::Null);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let state = read_state();
+        let game = active_project(&state).get("game").and_then(Value::as_str).unwrap_or_default();
+        serde_json::json!({"mayRecord": session_user::may_record_frames(), "gameReady": Path::new(game).is_file()})
+    }
+}
+
 pub fn run() {
+    // With NVIDIA's driver, WebKitGTK can show an empty window when it draws through DMA-BUF.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() && Path::new("/proc/driver/nvidia/version").exists() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let mut startup = read_state();
     if select_freecam_on_launch(&mut startup) {
         let _ = write_state(&startup);
@@ -7237,6 +7345,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            pc_spec,
+            capture_readiness,
+            set_benchmark_console,
             freecam_run::freecam_state,
             freecam_run::start_recorder,
             freecam_run::tell_recorder,
@@ -7244,6 +7355,7 @@ pub fn run() {
             routes::delete_route,
             freecam_run::start_freecam,
             freecam_run::zip_flight,
+            flight_frames::flight_frames,
             load_project_state,
             save_project_settings,
             save_build_settings,
@@ -7296,6 +7408,13 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn benchmark_console_defaults_to_s_and_accepts_x() {
+        assert_eq!(benchmark_console(&json!({})), freecam::Console::S);
+        assert_eq!(benchmark_console(&json!({"benchmark_console": "series-x"})), freecam::Console::X);
+        assert_eq!(benchmark_console(&json!({"benchmark_console": null})), freecam::Console::S);
+    }
 
     fn write_test_zip(path: &Path, entries: &[(&str, String)]) {
         let file = fs::File::create(path).expect("create test zip");
@@ -8150,6 +8269,35 @@ mod tests {
         let mut left: Vec<String> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["fair.json", "prologue-warm.json"]);
+    }
+
+    /// QFV's temporary workaround. The kit records it like a switch that a crash search gave back.
+    #[cfg(windows)]
+    #[test]
+    fn the_kit_gives_only_qfv_its_own_wait_for_shaders_back() {
+        let tmp = TestDir::new("qfv-restore");
+        let kit = repo_assets().join(KIT_DIR);
+        let bundled = fs::read_to_string(kit.join("scripts/run_bench.ps1")).unwrap().replace("\r\n", "\n");
+        assert!(bundled.contains("$knownRestores = @(Get-FairKnownRestores $info $build $prefixes)\n"));
+        let start = bundled.find("function Reset-BenchAttemptState").unwrap();
+        let part = &bundled[start..start + bundled[start..].find("\nfunction Pre {").unwrap()];
+        let script = tmp.path().join("known.ps1");
+        fs::write(&script, format!(
+            "param($fair, $out)\n$ErrorActionPreference = 'Stop'\n. $fair\n$Restore = @()\n$prefixes = @('VICTORY')\n\
+             $restored = [System.Collections.Generic.List[string]]::new()\n$restores = [System.Collections.Generic.List[object]]::new()\n{part}\n\
+             foreach ($row in @('qfv-e7518f', ''), @('mine', 'https://git.lew.ooo/lew/QFV.git'), @('larp-6a9850', ''), @('notqfv', 'https://x/qfv-tools')) {{\n\
+             $info = [pscustomobject]@{{ source = $row[1] }}\n$knownRestores = @(Get-FairKnownRestores $info $row[0] $prefixes)\n\
+             Reset-BenchAttemptState\nReset-BenchAttemptState\n\
+             $value = @(Get-FairEnv $prefixes 'series-s' -Restore @($restored) | Where-Object {{ $_ -like 'VICTORY_ASYNC_PIPELINES=*' }})\n\
+             \"$($row[0]) $($restores.Count) $value $($restores.why)\" }}\n")).unwrap();
+        let done = Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script).arg(kit.join("fair/fair.ps1")).arg(tmp.path()).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        let said = String::from_utf8_lossy(&done.stdout).replace("\r\n", "\n");
+        let why = "temporary workaround: QFV freezes at the start of the world with it";
+        assert_eq!(said.lines().map(str::trim_end).collect::<Vec<_>>(), [
+            format!("qfv-e7518f 1 VICTORY_ASYNC_PIPELINES= {why}"), format!("mine 1 VICTORY_ASYNC_PIPELINES= {why}"),
+            "larp-6a9850 0 VICTORY_ASYNC_PIPELINES=0".into(), "notqfv 0 VICTORY_ASYNC_PIPELINES=0".into()]);
     }
 
     #[cfg(windows)]

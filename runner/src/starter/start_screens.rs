@@ -9,12 +9,17 @@
 
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, SendInput, VK_CONTROL, VK_LWIN, VK_MENU,
+    VK_RETURN, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    BringWindowToTop, GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+    SW_RESTORE, SetCursorPos, SetForegroundWindow, ShowWindow,
 };
 
 use super::game::Game;
@@ -30,6 +35,8 @@ const ENTER_SCAN: u16 = 0x1c;
 pub enum Front {
     /// The game's main window is in front.
     Game,
+    /// Another window of the game's own processes is, for example a hidden one.
+    Own,
     /// Something else is, or nothing at all (a locked screen).
     Other,
     /// The game has no visible window yet.
@@ -65,8 +72,8 @@ pub struct Moment {
 pub enum Decision {
     /// Send Enter now.
     Press,
-    /// Ask Windows to put the game's window in front, and look again.
-    BringToFront,
+    /// Put the game's window in front, and look again. With the reason.
+    BringToFront(&'static str),
     /// Not now, and why.
     Wait(&'static str),
     /// Never again in this run.
@@ -86,7 +93,8 @@ pub fn decide(m: &Moment, first_s: f64, every_s: f64) -> Decision {
             Decision::Wait("there was a player already, and only its scripts were missing")
         }
         Front::NoWindow => Decision::Wait("the game had no visible window"),
-        Front::Other => Decision::BringToFront,
+        Front::Own => Decision::BringToFront(OWN_IN_FRONT),
+        Front::Other => Decision::BringToFront(NOT_IN_FRONT),
         Front::Game if m.modifier => Decision::Wait("Shift, Ctrl, Alt or a Windows key was held"),
         Front::Game => Decision::Press,
     }
@@ -103,13 +111,26 @@ pub trait Desktop {
 
 pub struct Windows;
 
+/// The window that has the focus, and its process.
+fn in_front() -> (HWND, u32) {
+    let mut pid = 0;
+    // SAFETY: no window is a valid answer; writes one number.
+    unsafe {
+        let window = GetForegroundWindow();
+        GetWindowThreadProcessId(window, &mut pid);
+        (window, pid)
+    }
+}
+
 impl Desktop for Windows {
     fn front(&self, game: &Game) -> Front {
         match game.window() {
             None => Front::NoWindow,
-            // SAFETY: no arguments.
-            Some(w) if w == unsafe { GetForegroundWindow() } => Front::Game,
-            Some(_) => Front::Other,
+            Some(w) => match in_front() {
+                (front, _) if front == w => Front::Game,
+                (_, pid) if game.of_tree(pid).is_some() => Front::Own,
+                _ => Front::Other,
+            },
         }
     }
 
@@ -127,11 +148,74 @@ impl Desktop for Windows {
             if IsIconic(window) != 0 {
                 ShowWindow(window, SW_RESTORE);
             }
-            SetForegroundWindow(window);
+        }
+        // Windows refuses the request below as long as a window of another
+        // process has the focus and nobody has given us the right to change
+        // that. The process with the focus may always hand it on.
+        let own = game.of_tree(in_front().1);
+        if own.is_none_or(|m| m.hand_focus_to(window).is_err()) {
+            // SAFETY: Win32 focus handoff via AttachThreadInput so Windows allows
+            // bringing the game window to the foreground from a background runner.
+            unsafe {
+                let fg = GetForegroundWindow();
+                let fg_tid = if fg.is_null() {
+                    0
+                } else {
+                    GetWindowThreadProcessId(fg, std::ptr::null_mut())
+                };
+                let my_tid = GetCurrentThreadId();
+                let attached =
+                    fg_tid != 0 && fg_tid != my_tid && AttachThreadInput(my_tid, fg_tid, 1) != 0;
+                BringWindowToTop(window);
+                SetForegroundWindow(window);
+                if attached {
+                    AttachThreadInput(my_tid, fg_tid, 0);
+                }
+            }
         }
     }
 
     fn enter(&self, game: &Game) -> Result<(), String> {
+        // Click the center of the game's client area first so the window has
+        // active input focus and dismisses account-picker screens that ignore
+        // synthetic keyboard input until clicked.
+        if let Some(window) = game.window() {
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: valid window handle and RECT pointer.
+            if unsafe { GetClientRect(window, &mut rect) } != 0
+                && rect.right > rect.left
+                && rect.bottom > rect.top
+            {
+                let mut center = POINT {
+                    x: (rect.left + rect.right) / 2,
+                    y: (rect.top + rect.bottom) / 2,
+                };
+                // SAFETY: valid window handle and POINT pointer.
+                if unsafe { ClientToScreen(window, &mut center) } != 0 {
+                    // SAFETY: plain cursor move + mouse click while game is in front.
+                    unsafe {
+                        SetCursorPos(center.x, center.y);
+                    }
+                    let click = |flags: u32| {
+                        let mi = MOUSEINPUT {
+                            dx: 0,
+                            dy: 0,
+                            mouseData: 0,
+                            dwFlags: flags,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        };
+                        let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } };
+                        // SAFETY: one structure of the size that is given.
+                        unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
+                    };
+                    click(MOUSEEVENTF_LEFTDOWN);
+                    std::thread::sleep(Duration::from_millis(30));
+                    click(MOUSEEVENTF_LEFTUP);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
         let send = |flags: u32| {
             let ki = KEYBDINPUT {
                 wVk: VK_RETURN,
@@ -205,15 +289,18 @@ impl Presses {
                     Err(e) => format!("Enter could not be pressed: {e}"),
                 })
             }
-            Decision::BringToFront => {
-                let first = self.held_back != Some(NOT_IN_FRONT);
-                self.held_back = Some(NOT_IN_FRONT);
+            Decision::BringToFront(why) => {
+                let first = self.held_back != Some(why);
+                self.held_back = Some(why);
                 // Not more often than once a second.
                 if self.asked_s.is_none_or(|a| at_s - a >= 1.0) {
                     self.asked_s = Some(at_s);
                     desktop.bring_to_front(game);
                 }
-                first.then(|| format!("{NOT_IN_FRONT}: asking Windows to bring it there"))
+                first.then(|| match front {
+                    Front::Own => own_in_front(),
+                    _ => format!("{NOT_IN_FRONT}: asking Windows to bring it there"),
+                })
             }
             Decision::Wait(why) => {
                 if at_s >= first_s && self.last_s.is_none() {
@@ -235,6 +322,13 @@ impl Presses {
 }
 
 const NOT_IN_FRONT: &str = "the game's window was not in front";
+const OWN_IN_FRONT: &str =
+    "another window of the game's own processes had the focus instead of its main window";
+
+/// The line for the report when the focus is moved within the game.
+pub fn own_in_front() -> String {
+    format!("{OWN_IN_FRONT}: the main window is put in front")
+}
 
 #[cfg(test)]
 mod tests {
@@ -266,7 +360,8 @@ mod tests {
 
     #[test]
     fn no_key_is_sent_to_another_window() {
-        assert_eq!(at(Moment { front: Front::Other, ..DUE }), Decision::BringToFront);
+        let other = at(Moment { front: Front::Other, ..DUE });
+        assert_eq!(other, Decision::BringToFront(NOT_IN_FRONT));
         assert!(matches!(at(Moment { front: Front::NoWindow, ..DUE }), Decision::Wait(_)));
         assert!(matches!(at(Moment { modifier: true, ..DUE }), Decision::Wait(_)));
         // The window is not brought to the front before a key is due either.
@@ -277,8 +372,22 @@ mod tests {
     }
 
     #[test]
+    fn a_window_of_the_game_itself_gets_no_key_either() {
+        let own = Moment { front: Front::Own, ..DUE };
+        assert_eq!(at(own), Decision::BringToFront(OWN_IN_FRONT));
+        // Again and again, until the main window is there.
+        assert_eq!(at(Moment { at_s: 300.0, ..own }), Decision::BringToFront(OWN_IN_FRONT));
+        // A held key does not matter before the main window is in front.
+        assert_eq!(at(Moment { modifier: true, ..own }), Decision::BringToFront(OWN_IN_FRONT));
+        assert!(matches!(at(Moment { at_s: 24.9, ..own }), Decision::Wait(_)));
+        assert!(matches!(at(Moment { last_s: Some(20.0), ..own }), Decision::Wait(_)));
+        assert!(matches!(at(Moment { world: World::Player, ..own }), Decision::Wait(_)));
+        assert!(own_in_front().contains("instead of its main window"));
+    }
+
+    #[test]
     fn nothing_is_pressed_once_there_is_a_player() {
-        for front in [Front::Game, Front::Other, Front::NoWindow] {
+        for front in [Front::Game, Front::Own, Front::Other, Front::NoWindow] {
             for at_s in [0.0, 30.0, 500.0] {
                 assert_eq!(at(Moment { world: World::Runs, front, at_s, ..DUE }), Decision::Over);
             }

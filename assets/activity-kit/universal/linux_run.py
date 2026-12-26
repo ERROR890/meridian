@@ -203,7 +203,8 @@ def mangohud_environment(folder: Path) -> dict:
     # MANGOHUD_CONFIG makes MangoHud ignore the tester's own MangoHud.conf (it could hold an FPS limit).
     # log_interval=0 writes every frame. Nothing is ever uploaded: that needs its own option and a key press.
     return {"MANGOHUD": "1",
-            "MANGOHUD_CONFIG": f"no_display,fps_limit=0,autostart_log=1,log_interval=0,output_folder={folder}"}
+            # no_display disables the logger too on MangoHud 0.8.4.
+            "MANGOHUD_CONFIG": f"alpha=0,background_alpha=0,fps_limit=0,autostart_log=1,log_interval=0,output_folder={folder}"}
 
 
 # ---------------------------------------------------------------- launching a build
@@ -308,11 +309,19 @@ class Launch:
                     pass
                 return
 
-    def prepare(self, console: str, log_dir: Path) -> list:
+    def prepare(self, console: str, log_dir: Path, pass_env=None) -> list:
         """The build's own shader preparation (larp-prep.ps1 / victory-prep.ps1). Returns lines for the log."""
         lines = []
         log_dir.mkdir(parents=True, exist_ok=True)
         environment = {**os.environ, **self.environment()}
+        # Match the upcoming pass, including restored defaults. Keep prep saves isolated.
+        for key, value in (pass_env or {}).items():
+            if key == f"{self.prefix}_DATA_DIR":
+                continue
+            if value is None or value == "":
+                environment.pop(key, None)
+            else:
+                environment[key] = str(value)
         folder = wine_path(self.game_exe.parent)
         for step in str(self.info.get("prep") or "").split():
             arguments = [step]

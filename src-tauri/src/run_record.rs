@@ -113,6 +113,13 @@ impl Runs {
         }
     }
 
+    /// All records that are kept.
+    pub(crate) fn all(&self) -> Vec<Value> {
+        fs::read_dir(&self.dir).into_iter().flatten().flatten().map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json") && path.file_name().is_some_and(|n| n != ACTIVE))
+            .filter_map(|path| self.read(path.file_stem()?.to_str()?)).collect()
+    }
+
     /// The id is compared with the names in the folder and never made into a path.
     fn saved(&self, id: &str) -> Option<Value> {
         let path = fs::read_dir(&self.dir).ok()?.flatten().map(|entry| entry.path())

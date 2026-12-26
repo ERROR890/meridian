@@ -6,17 +6,18 @@
 //! same way; only its middle part is in [`super::record`].
 
 use std::cell::Cell;
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, Instant};
 
 use super::capture::Capture;
-use super::game::{self, Game, Module, Section, Target};
+use super::game::{self, Game, Image, Module, Section, Target};
 use super::record::Recording;
 use super::result::{Report, Status};
-use super::start_screens::{Desktop, Front, Presses, World};
-use super::{Progress, look};
+use super::start_screens::{Desktop, Front, Presses, World, own_in_front};
+use super::{Progress, evidence, look};
 use crate::flight::{Phase, Plan, TIMING, TRIES, Timing};
 use crate::judge::{self, Asked};
 use crate::log::Log;
@@ -50,6 +51,8 @@ pub struct Times {
     pub world_hard_limit_s: f64,
     /// Window over which process CPU usage is measured to detect compilation.
     pub compile_window_s: f64,
+    /// A count that has not risen for so long no longer counts as compiling.
+    pub count_still_s: f64,
     /// How often to emit a `loading` progress line while compiling shaders.
     pub compile_report_s: f64,
     /// The limits for the end of loading (see [`crate::ready`]) and for the
@@ -75,6 +78,8 @@ pub const TIMES: Times = Times {
     world_limit_s: 900.0,
     world_hard_limit_s: 10_800.0,
     compile_window_s: 5.0,
+    // In a run of 20 min with a warm cache the longest pause was 15 s.
+    count_still_s: 30.0,
     compile_report_s: 60.0,
     ready_limit_s: 180.0,
     steady_limit_s: 300.0,
@@ -155,6 +160,7 @@ pub fn run(job: &Job, report: &mut Report) -> i32 {
         section: None,
         capture: None,
         phase: Cell::new("starting"),
+        front: Cell::new((None, Front::Other)),
         zone_ctx: None,
         active_zone: None,
         zone_failures: vec![],
@@ -180,6 +186,8 @@ pub(super) struct Run<'a> {
     pub(super) capture: Option<Capture>,
     /// The last phase that the caller was told.
     phase: Cell<&'static str>,
+    /// What was in front before the route, and when that was looked at.
+    front: Cell<(Option<Instant>, Front)>,
     /// `(zone_1based, total_zones, zone_name)` during a track run.
     zone_ctx: Option<(usize, usize, String)>,
     /// 0-based index of the zone currently running or last started.
@@ -279,6 +287,23 @@ impl Run<'_> {
         })
     }
 
+    /// Before the route, once a second: if another window of the game itself
+    /// has the focus, its main window gets it. Other programs keep theirs.
+    fn keep_front(&self) {
+        let (looked, last) = self.front.get();
+        if looked.is_some_and(|l| l.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        let front = self.job.desktop.front(&self.game);
+        self.front.set((Some(Instant::now()), front));
+        if front == Front::Own {
+            if last != Front::Own {
+                self.note(&own_in_front());
+            }
+            self.job.desktop.bring_to_front(&self.game);
+        }
+    }
+
     /// Presses Enter on the start screens until image, player and running
     /// scripts are there, then waits until that has been so for some seconds.
     fn world(&mut self) -> Result<Module, Stop> {
@@ -291,6 +316,9 @@ impl Run<'_> {
         let cpus =
             std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(1);
         let mut compiler = look::CompileTracker::new(cpus, t.compile_window_s);
+        // What the build prints there is read as it comes.
+        let mut stderr = std::fs::File::open(self.job.out.join(game::STDERR)).ok();
+        let mut preparation = look::Preparation::default();
         let (mut looked, mut pressed) = (-1.0, -1.0);
         // What has been there at least once.
         let mut seen: Vec<&str> = vec![];
@@ -303,7 +331,8 @@ impl Run<'_> {
                     self.note(&format!("the build has started {new}"));
                 }
             }
-            compiler.see(at_s, self.game.cpu_seconds().ok());
+            let rises = image.is_none() && preparation.rises(at_s, t.count_still_s);
+            compiler.see(at_s, self.game.cpu_seconds().ok(), rises);
             if let Some(mins) = compiler.should_report(at_s, t.compile_report_s) {
                 self.enter("loading", &format!("compiling shaders ({mins} min since start)"));
             }
@@ -313,6 +342,19 @@ impl Run<'_> {
                 let printed = std::fs::read_to_string(&printed).unwrap_or_default();
                 image = look::find_game(&mut self.game, self.job.target.image, &printed)
                     .map_err(Stop::Failed)?;
+                let mut news = vec![];
+                if let Some(stderr) = &mut stderr {
+                    // What was read before an error stays in `news`.
+                    let _ = stderr.read_to_end(&mut news);
+                }
+                preparation.see(at_s, &news);
+                // As long as the count rises, the title is not started.
+                if image.is_none()
+                    && self.job.target.image == Image::Module
+                    && !preparation.rises(at_s, t.count_still_s)
+                {
+                    image = look::find_private(&mut self.game).map_err(Stop::Failed)?;
+                }
                 if image.is_some() {
                     let (game, started) = (self.game.text(), self.game.members()[0].pid);
                     self.note(&if self.game.is_tree() {
@@ -345,7 +387,12 @@ impl Run<'_> {
                 Some(w) if w.player => World::Player,
                 _ => World::None,
             };
-            if !compiler.is_compiling() && (far == World::Runs || at_s - pressed >= 0.1) {
+            // Enter would cancel the preparation, so it waits for the title.
+            let prepares = preparation.begun() && image.is_none();
+            if !compiler.is_compiling()
+                && !prepares
+                && (far == World::Runs || at_s - pressed >= 0.1)
+            {
                 pressed = at_s;
                 let said = presses.look(self.job.desktop, &self.game, at_s, far, t.press_s);
                 if let Some(said) = said {
@@ -357,7 +404,11 @@ impl Run<'_> {
                 return Ok(image);
             }
             let missing_text = || match image {
-                None => "the title's image (a module with its hash and PE timestamp)".into(),
+                None => format!(
+                    "the title's image (a module with its hash and PE timestamp, or private \
+                     memory with its PE header){}",
+                    preparation.text()
+                ),
                 Some(_) => steady.missing(now, t.world_steady_s),
             };
             if at_s >= t.world_hard_limit_s {
@@ -382,11 +433,11 @@ impl Run<'_> {
         }
     }
 
-    fn load(&mut self) -> Result<Module, Stop> {
+    fn load(&mut self, image: &Module) -> Result<Module, Stop> {
         // From here on the DLL may be in the process, whatever load answers.
         let loaded = self.game.load(self.job.dll);
         self.dll = self.game.dll().ok().flatten().or(loaded.as_ref().ok().cloned());
-        self.modules = self.game.modules().unwrap_or_default();
+        self.modules = evidence::with_image(self.game.modules().unwrap_or_default(), image);
         let dll = self.good(loaded)?;
         self.note(&format!("DLL loaded at {:#x}, {:#x} bytes", dll.base, dll.size));
         Ok(dll)
@@ -411,7 +462,7 @@ impl Run<'_> {
         let params = params(&self.job.task, theirs, image.base, &t, &self.job.out.join(CAMERA_LOG))
             .map_err(Stop::Failed)?;
 
-        let dll = self.load()?;
+        let dll = self.load(&image)?;
         let wait = Duration::from_secs(15);
         let answer = self.game.call_dll("start", &dll, start, &params, wait);
         if answer.is_err() {
@@ -558,6 +609,9 @@ impl Run<'_> {
             if !captures && from.elapsed().as_secs_f64() > CAPTURE_STARTS_S {
                 captures = true;
                 self.note("PresentMon captures");
+            }
+            if route_from.is_none() {
+                self.keep_front();
             }
             let phase = shared.phase.load(SeqCst);
             if phase > Phase::Route as u32 && route_from.is_none() {
@@ -723,6 +777,9 @@ impl Run<'_> {
             if !*captures && capture_from.elapsed().as_secs_f64() > CAPTURE_STARTS_S {
                 *captures = true;
                 self.note("PresentMon captures");
+            }
+            if route_from.is_none() {
+                self.keep_front();
             }
             let seq = shared.zone_seq.load(SeqCst);
             let phase = if seq == z_num as u32 {

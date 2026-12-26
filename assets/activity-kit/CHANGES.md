@@ -1,5 +1,18 @@
 # What changed
 
+## Linux capture and warm-up
+
+- Keep MangoHud logging with a transparent overlay. Stop on a missing capture before scoring or probing switches.
+- Prepare shaders with the pass environment, including the console, ray tracing switches and restored defaults.
+- Retry black output unchanged. Confirm that the original settings fail and changing only the suspect switch works.
+
+## 26 Dec 2026: QFV starts again (temporary)
+
+- QFV v0.4.0 never finished the first frame of the world with `ASYNC_PIPELINES=0` and ended itself after 30 s. Both kits
+  now give QFV its own default for this switch from the start. `fair.json` lists it under `restored`, and the console
+  settings in `gate_receipt.json` say HOLD, as for every switch that a build can't take. QFV may then leave out a few
+  draws while their shaders are not ready. This goes away once QFV has fixed the freeze.
+
 ## 26 Dec 2026: a good rerun is no longer reported as out of memory
 
 - When the memory watchdog had stopped a run, `OUT-OF-MEMORY.json` and `*.OOM-KILL.txt` stayed in the results folder. A

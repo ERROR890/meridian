@@ -1,10 +1,12 @@
 # Activity Kit on Linux (test version)
 
-The kit runs its Windows builds on Linux through Proton and takes the frame times from MangoHud. It has not run on a
-real Linux PC yet: the first runs are there to find out what works. Linux results are a category of their own and are
-never ranked together with Windows results.
+The kit runs Windows builds through Proton and takes frame times from MangoHud. Linux results are ranked separately.
+The desktop integration is experimental. Use Activity Kit on Linux. Freecam requires Windows.
 
-The Meridian app and Freecam do not run on Linux yet. This is only the kit.
+Check the first warm-up before starting a long queue. With MangoHud enabled, a completed pass that reaches the world
+without usable frame times stops the queue. Inspect the pass JSON and raw logs, run `sh run-linux.sh --check` from
+`universal`, check write access to the results directory and retry. The failed capture is not marked done.
+MangoHud 0.8.4 can stop logging with `no_display`, so the kit uses transparent text and background instead.
 
 ## What you need
 

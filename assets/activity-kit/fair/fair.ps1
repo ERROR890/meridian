@@ -36,6 +36,18 @@ function Get-FairEnv([string[]]$Prefixes, [string]$Console, [string[]]$Restore =
 function Get-FairForced([string[]]$Prefixes, [string]$Console) {
     @(@(Get-FairEnv $Prefixes $Console) | Where-Object { $_ -notmatch '=$' -and $_ -notmatch '_(RESOLUTION|DEVICE_TYPE)=' } | ForEach-Object { ($_ -split '=', 2)[0] })
 }
+# Switches that a build is known not to take: it gets its own default back from the start, as after a crash search, and
+# fair.json says so.
+# TEMPORARY WORKAROUND for QFV: ASYNC_PIPELINES=0 waits for shaders without a limit. QFV v0.4.0 then never finishes the
+# first frame of the world and ends itself after 30 s. Remove this once QFV has fixed that freeze (also known_restores in
+# universal\fair_mode.py, and qfv_environment in Meridian).
+function Get-FairKnownRestores($Info, [string]$Build, [string[]]$Prefixes) {
+    $repo = ("$($Info.source)".TrimEnd('/') -replace '\.git$', '') -replace '^.*/', ''
+    if ($repo -ne 'qfv' -and ($Build -split '[^A-Za-z0-9]') -notcontains 'qfv') { return }
+    foreach ($p in $Prefixes) {
+        [ordered]@{ switch = "${p}_ASYNC_PIPELINES"; pass = 'all'; why = 'temporary workaround: QFV freezes at the start of the world with it' }
+    }
+}
 # The console profile into the bench's save copy (never your own saves): the whole settings.ini is replaced.
 function Set-FairIni([string]$DataDir, [string]$Console) {
     $dataRoot = Get-ChildItem -LiteralPath $DataDir -Directory -Force -ErrorAction SilentlyContinue | Select-Object -First 1

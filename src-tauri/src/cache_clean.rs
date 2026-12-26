@@ -216,26 +216,50 @@ fn clean_known(known: &Known, scope: &Scope, dry_run: bool) -> Value {
 }
 
 /// Keeps runs of this window from starting while caches are read or deleted.
-struct Busy(Arc<Mutex<bool>>);
+pub(crate) struct Busy(Arc<Mutex<bool>>);
 
 impl Drop for Busy {
     fn drop(&mut self) { if let Ok(mut active) = self.0.lock() { *active = false; } }
 }
 
-/// The buttons in Settings: first with `dry_run` for the size, then for real.
-#[tauri::command]
-pub(crate) async fn clean_shader_caches(old_only: bool, dry_run: bool, state: State<'_, AppState>) -> Result<Value, String> {
-    let _busy = {
+/// Makes sure that nothing runs or builds, and that nothing starts while the answer is kept.
+pub(crate) fn hold(state: &AppState) -> Result<(Busy, Option<Arc<RunLock>>), String> {
+    let busy = {
         let pid = state.job_pid.lock().ok().and_then(|pid| *pid);
         let mut active = state.build_active.lock().map_err(|_| "Meridian's run state is broken. Restart Meridian.".to_string())?;
-        if let Err(message) = may_start(pid, *active) { return Ok(json!({"ok": false, "message": message})); }
+        may_start(pid, *active)?;
         *active = true;
         Busy(state.build_active.clone())
     };
-    let _lock = match run_record::lock_for_app() {
-        Ok(lock) => lock,
-        Err(message) => return Ok(json!({"ok": false, "message": message})),
-    };
+    Ok((busy, run_record::lock_for_app()?))
+}
+
+/// Deletes what Setup made for a build in the build folder `work`, and its shader caches. `state` no longer has the build.
+/// Results stay, and so does everything outside `work`. Returns the names of what is left.
+pub(crate) fn delete_build_files(state: &Value, work: &Path, slug: &str) -> Vec<String> {
+    if !work.is_absolute() || slug.is_empty() || slug.contains(['/', '\\', ':']) { return Vec::new(); }
+    let known = Known::of(state);
+    let mut left = Vec::new();
+    let broken = format!("{slug}-src.broken-").to_lowercase();
+    let own = ["-src", "-src.tmp", "-run"].map(|end| format!("{slug}{end}").to_lowercase());
+    for entry in fs::read_dir(work).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !own.contains(&name) && !name.starts_with(&broken) { continue; }
+        let dir = entry.path();
+        // The game, the kit or a program of another build can be in it.
+        let needed = fs::canonicalize(&dir).is_ok_and(|dir| known.keep.iter().any(|keep| keep.starts_with(&dir)));
+        if needed || fs::remove_dir_all(&dir).is_err() { left.push(entry.file_name().to_string_lossy().into_owned()); }
+    }
+    let _ = fs::remove_file(work.join("build-info").join(format!("{slug}.json")));
+    let caches = clean_known(&known, &Scope::Build(slug.to_string()), false);
+    if caches["files_left"] != 0 || caches["skipped"].as_array().is_some_and(|skipped| !skipped.is_empty()) { left.push("shader cache".to_string()); }
+    left
+}
+
+/// The buttons in Settings: first with `dry_run` for the size, then for real.
+#[tauri::command]
+pub(crate) async fn clean_shader_caches(old_only: bool, dry_run: bool, state: State<'_, AppState>) -> Result<Value, String> {
+    let _held = match hold(&state) { Ok(held) => held, Err(message) => return Ok(json!({"ok": false, "message": message})) };
     let settings = read_state();
     if let Some(problem) = settings.get(LOAD_ERROR).and_then(|v| v.as_str()) { return Ok(json!({"ok": false, "message": problem})); }
     let scope = if old_only { Scope::Inactive } else { Scope::All };
@@ -282,6 +306,33 @@ mod tests {
             .map(|row| format!("{}{}", row["build"].as_str().unwrap(), row["console"].as_str().map(|id| format!("/{id}")).unwrap_or_default())).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_removed_build_takes_its_files_and_nothing_else() {
+        let dir = build_repairs::ScratchFolder::new("remove-build").unwrap();
+        let work = dir.0.join("work");
+        let put = |path: &str| { let file = work.join(path); fs::create_dir_all(file.parent().unwrap()).unwrap(); fs::write(&file, "x").unwrap(); file };
+        let gone = ["larp-src/.git/objects/ab", "larp-src/game.exe", "larp-run/game.exe", "larp-src.tmp/a", "larp-src.broken-2/a", "build-info/larp.json",
+            "cache/larp/shaders/a", "freecam/cache/larp-series-s/shaders/a", "freecam/cache/larp-series-x/pipelines/a"].map(put);
+        // A build whose name begins the same, results, and what the user has there.
+        let kept = ["larp-rtx-src/a", "larp-rtx-run/a", "build-info/larp-rtx.json", "cache/larp-rtx/shaders/a", "freecam/cache/larp-rtx-series-s/shaders/a",
+            "freecam/20261226T100000Z-larp-series-s/freecam.json", "results/larp.zip", "larp/mine.txt"].map(put);
+        let mut read_only = fs::metadata(&gone[0]).unwrap().permissions();
+        read_only.set_readonly(true); // as git makes its objects
+        fs::set_permissions(&gone[0], read_only).unwrap();
+        let state = |exe: &Path| json!({"projects": [{"build_dir": work, "deleted_builds": ["larp"], "local_builds": [{"slug": "other", "name": "Other", "exe": exe}]}]});
+
+        assert_eq!(delete_build_files(&state(&kept[0]), &work, "larp"), Vec::<String>::new());
+        for file in &gone { assert!(!file.exists(), "{}", file.display()); }
+        for file in &kept { assert!(file.is_file(), "{}", file.display()); }
+
+        let used = put("larp-src/other.exe");
+        assert_eq!(delete_build_files(&state(&used), &work, "larp"), ["larp-src"], "another build uses a program in it");
+        assert!(used.is_file());
+        for wrong in ["", "..", "../work/larp", "a:b"] { assert!(delete_build_files(&state(&used), &work, wrong).is_empty()); }
+        assert!(kept.iter().all(|file| file.is_file()));
+        assert!(delete_build_files(&state(&used), Path::new("work"), "larp").is_empty(), "only a full path");
     }
 
     #[test]

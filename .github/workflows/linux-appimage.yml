@@ -1,0 +1,73 @@
+# Builds the Linux AppImage and starts it once on a virtual screen. It publishes nothing: the AppImage and a picture of
+# the window are files of the workflow run.
+name: linux-appimage
+
+on:
+  push:
+    branches: ["linux-*"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    # The oldest Ubuntu with WebKitGTK 4.1: an AppImage needs at least the glibc of the system that built it.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf file xdg-utils xvfb xauth imagemagick x11-utils dbus-x11
+
+      - name: Test the AppImage's environment
+        run: cargo test --locked -p meridian --lib -- appimage
+
+      - name: Build
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          export RUSTFLAGS="--remap-path-prefix $HOME/.cargo=cargo --remap-path-prefix $GITHUB_WORKSPACE=meridian"
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles appimage -- --locked
+          version=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          mkdir out
+          cp target/release/bundle/appimage/*.AppImage "out/Meridian-$version-linux-x86_64.AppImage"
+          (cd out && sha256sum *.AppImage | tee SHA256SUMS.txt)
+
+      - name: Start it
+        run: |
+          app=$(realpath out/*.AppImage)
+          chmod +x "$app"
+          export HOME=$(mktemp -d)
+          cd "$HOME"
+          APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c '
+            "$0" > app.log 2>&1 &
+            pid=$!
+            sleep 30
+            import -window root window.png
+            xwininfo -root -tree > windows.txt
+            if kill -0 $pid; then echo running > alive; fi
+            pkill -x meridian || true
+          ' "$app"
+          cat app.log windows.txt
+          mkdir "$GITHUB_WORKSPACE/look"
+          cp window.png app.log windows.txt "$GITHUB_WORKSPACE/look/"
+          find .local/share -maxdepth 4 | head -40
+          test -f alive
+          grep -q '"Meridian"' windows.txt
+          # One colour only is an empty window.
+          test "$(identify -format %k window.png)" -gt 50
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: appimage
+          path: |
+            out/
+            look/

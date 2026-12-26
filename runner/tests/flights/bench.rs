@@ -13,7 +13,7 @@ use runner_camera::route::Route;
 use runner_camera::starter::game::{DLL_NAME, Game, Image, Target};
 use runner_camera::starter::result::{Report, Status};
 use runner_camera::starter::run::{Job, Task, Times, run};
-use runner_camera::starter::start_screens::{Desktop, Front};
+use runner_camera::starter::start_screens::{Desktop, Front, Windows};
 use runner_camera::track::Track;
 use serde_json::Value;
 use windows_sys::Win32::Foundation::CloseHandle;
@@ -27,6 +27,7 @@ pub const SHORT: Times = Times {
     world_limit_s: 20.0,
     world_hard_limit_s: 30.0,
     compile_window_s: 0.4,
+    count_still_s: 1.0,
     compile_report_s: 0.8,
     ready_limit_s: 20.0,
     steady_limit_s: 20.0,
@@ -61,16 +62,24 @@ pub struct Fake {
     pub front: Mutex<Front>,
     /// Windows does what it is asked.
     pub helps: bool,
+    /// The windows in front are the real ones; only Enter stays a message.
+    pub real: bool,
 }
 
 impl Desktop for Fake {
     fn front(&self, game: &Game) -> Front {
+        if self.real {
+            return Windows.front(game);
+        }
         if game.window().is_some() { *self.front.lock().unwrap() } else { Front::NoWindow }
     }
     fn modifier(&self) -> bool {
         false
     }
-    fn bring_to_front(&self, _: &Game) {
+    fn bring_to_front(&self, game: &Game) {
+        if self.real {
+            return Windows.bring_to_front(game);
+        }
         if self.helps {
             *self.front.lock().unwrap() = Front::Game;
         }
@@ -135,6 +144,8 @@ pub struct Test {
     pub capture: &'static str,
     pub route: String,
     pub times: Times,
+    /// How the title is found.
+    pub image: Image,
     pub desktop: Fake,
     pub stop: AtomicBool,
     /// The lines for the caller so far.
@@ -163,9 +174,10 @@ impl Test {
             name,
             options: options.to_vec(),
             capture: "",
+            image: Image::Printed,
             route: ROUTE.into(),
             times: SHORT,
-            desktop: Fake { front: Mutex::new(Front::Other), helps: true },
+            desktop: Fake { front: Mutex::new(Front::Other), helps: true, real: false },
             stop: AtomicBool::new(false),
             told: Mutex::new(vec![]),
             out,
@@ -191,7 +203,7 @@ impl Test {
 
     pub fn run(&self, task: Task) -> Flown {
         let target =
-            Target { exe: dummy().into(), args: self.args(), env: vec![], image: Image::Printed };
+            Target { exe: dummy().into(), args: self.args(), env: vec![], image: self.image };
         let notes = Mutex::new(vec![]);
         let mut report = Report::new();
         match &task {

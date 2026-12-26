@@ -34,7 +34,7 @@ Meridian runs on Windows and has two kits. They keep separate results and never 
 1. Download the latest release from the [Releases page](https://github.com/ERROR890/meridian/releases). Take `Meridian-<version>-win-x64.zip`; the `-update-` zip is for the in-app updater.
 2. Extract the archive and start `Meridian.exe`. Both kits need the right to record frame times: right-click `Meridian.exe` and choose **Run as administrator**, or click **Allow without admin** in **Settings** once, which adds your account to **Performance Log Users**, and sign in to Windows again.
 3. Add or select a build in **Benchmarks**, then click **Run Selected**.
-4. Inspect completed results and gate/parity warnings in **Results** and **Gates & Logs**.
+4. Inspect completed results and gate/parity warnings in **Results**: **Gates** there shows every gate of the build and run you choose.
 
 ## Architecture
 
@@ -75,7 +75,15 @@ meridian-audit --freecam <freecam.json> --run <run.json> --frames <frames.csv>
 meridian-audit --receipt <gate_receipt.json> --fair <fair.json>
 ```
 
-On Linux, build the verifier alone (it needs neither Tauri nor a web view): `cargo build --release --locked --manifest-path audit/Cargo.toml`. The app itself does not run on Linux yet. For test runs of the Activity Kit through Proton, see `assets/activity-kit/docs/LINUX.md`.
+On Linux, build the verifier alone with `cargo build --release --locked --manifest-path audit/Cargo.toml`.
+Desktop support is experimental. Use [Activity Kit through Proton](assets/activity-kit/docs/LINUX.md) on Linux. Freecam requires Windows.
+
+**Linux AppImage (from v0.4.0-rc2, not tested on a real Linux PC yet):** `Meridian-<version>-linux-x86_64.AppImage` is the desktop app for glibc 2.35 or newer (Ubuntu 22.04, Fedora 36). Make it executable and start it. It keeps its data and the Activity Kit in `~/.local/share/benchmark-studio`. Setup, Freecam and in-app updates are Windows only: copy the builds from a Windows PC and download new versions by hand. The workflow `linux-appimage` builds it.
+
+On Benchmarks, **Queue console** applies to selected and queued runs in the current project. Pick Series S or Series X
+to override the defaults. Reset to defaults for Freecam Series S and the Activity Kit's configured profiles.
+The separate Freecam page and CLI keep their own selections. The startup checklist checks local tools and files.
+A successful first pass is still needed to verify frame capture.
 
 `--frames` defaults to a sibling `frames.csv` when omitted. For a flight up to v0.3, its own `frames.csv` and a PresentMon capture both work. From its own file, G5 calculates every frame time again and compares the averages with `run.json`; G3 is `HOLD`, because the file records no process, GPU time or fence waits. G1, G2 and G4 are reported as `HOLD` (`not checked by offline receipt verifier`); the verifier never treats unchecked gates as `PASS`. G6 is also `HOLD` when the resolution, upscaler, frame generation or rendering GPU is not recorded.
 
@@ -96,6 +104,7 @@ What they mean:
 
 - **Console settings:** Series S is 1920x1080 and Series X is 3840x2160. A flight whose log names the other console fails parity.
 - **No shortcuts:** upscalers, frame generation, Reflex, fast math and asynchronous or skipped pipelines are off. Depth of field, vignette, film grain, heat haze and lens flares stay on. An empty switch means the build's own default.
+- **QFV, temporary:** QFV v0.4.0 freezes at the start of the world with `ASYNC_PIPELINES=0`, so Freecam and the Activity Kit leave it at QFV's own default. It can then leave out a few draws while their shaders are not ready. The result says so, with the number of draws. This is removed once QFV has fixed the freeze.
 - **Frame rate:** kit runs use a 60 FPS cap. Freecam uses the cap you choose, 240 by default, and compares only flights with the same cap. `sync_interval` must be 1.
 - **Parity:** the last settings a build reports are compared with the profile. When a build refuses a value, Freecam flies with the closest one it offers and marks the flight as not comparable.
 - **Versioning:** the version changes whenever a change can move a result. Results repeat it as `rules`.
@@ -108,15 +117,27 @@ Freecam flies with `meridian-runner`, Meridian's own flight program. It comes wi
 2. Choose a build that is already built, the track or route, the console settings and the frame rate cap, then press **Start Flight**.
 3. Don't use the PC until the flight has ended. The runner presses Enter to get through the start of the game, only while the game's own window is in front.
 
-Meridian clears only the freecam shader cache of that build, flies once to compile the shaders, then flies again and measures. Every flight starts from a copy of the Activity Kit's open-world save, so your own saves are not touched. Results, logs and the check of the log are saved in `freecam` in your build destination. Freecam results are separate from kit results and are never uploaded.
+Meridian clears only the freecam shader cache of that build, flies once to compile the shaders, then flies again and measures. Every flight starts from a copy of the Activity Kit's open-world save, so your own saves are not touched. Results, logs and the check of the log are saved in `freecam` in your build destination. **Flights in a row** repeats the measured flight, with the warm-up only before the first one, and shows how far equal flights lie apart: mean, median, lowest, highest and the spread in percent. A comparison says so when two builds differ by no more than that. With **Wait until other programs are quiet**, each flight starts only after 12 quiet seconds; after 10 minutes it starts anyway, and its zones are marked if the load goes on. A comparison also lists every setting that the two builds reported differently. Freecam results are separate from kit results and are never uploaded.
 
 Meridian compares only flights with the same track or route, console settings and frame rate cap. A changed track file counts as another track.
 
-PresentMon measures the frames, so Freecam also works with builds that use Vulkan. Meridian does not check the load of other programs during a flight, so close them first. Some builds compile all their shaders before the game starts, which can take over an hour: the runner waits up to 3 hours while the build compiles, and 15 minutes when it does not.
+PresentMon measures the frames, so Freecam also works with builds that use Vulkan.
 
-Every flight also gets a results ZIP in `freecam\zips` in your build destination, whether it finished, failed or was cancelled. Its name starts with the build and the console, for example `larp-6a9850-ss-freecam-<time>.zip` (`sx` is Series X). At the root it has the same files as Activity Kit results, with one pass for each zone: `<zone>.json`, `<zone>.csv`, `<zone>.frames.csv`, `<zone>.mem.csv`, `<zone>.vram.csv` and `<zone>.gpu.csv`, the same with `-warm` for the warm-up, the game's log of a round as `<first zone>.game.log`, and `run_summary.json`, `run-info.json`, `fair.json`, `site.json`, `gate_receipt.json`, `build-info.json` and `pc-info.json`. `freecam.json` and the runner's own files (`result.json`, `frames.csv` and the logs in `warmup` and `measured`) are in it too. `measured/run/victory.log` is a copy of the measured round's game log with one added line that names the graphics card.
+Once per second Meridian also reads how much of the processor and the graphics card **other programs** use. It looks for three seconds before a flight and names the busiest ones in the Live Console, so you can close them. When they use 10% or more of the processor or the graphics card for five seconds in a row within a zone, the flight is marked **Completed, PC was busy**, and the result names the zones. The numbers stay, but fly again before you trust them. Meridian itself, the game, and what Windows does for the game (`System`, memory compression and the desktop) do not count. The names of the programs stay on your PC: they are not in the results ZIP, only the percentages are.
+
+Some builds compile all their shaders before the game starts, which can take over an hour: the runner waits up to 3 hours while the build compiles, and 15 minutes when it does not.
+
+Every flight also gets a results ZIP in `freecam\zips` in your build destination, whether it finished, failed or was cancelled. Its name starts with the build and the console, for example `larp-6a9850-ss-freecam-<time>.zip` (`sx` is Series X). At the root it has the same files as Activity Kit results, with one pass for each zone: `<zone>.json`, `<zone>.csv`, `<zone>.frames.csv`, `<zone>.mem.csv`, `<zone>.vram.csv` and `<zone>.gpu.csv`, the same with `-warm` for the warm-up, the game's log of a round as `<first zone>.game.log`, and `run_summary.json`, `run-info.json`, `fair.json`, `site.json`, `gate_receipt.json`, `build-info.json` and `pc-info.json`. `freecam.json` and the runner's own files (`result.json`, `frames.csv` and the logs in `warmup` and `measured`) are in it too. `measured/run/victory.log` is a copy of the measured round's game log with one added line that names the graphics card. `REVIEW.txt` tells reviewers in words which checks failed and what that cost (see below). `report.html` shows the flight with its frame time graphs in any browser, without a network. `SHA256SUMS` lists every other file.
+
+A failed check does not stop a flight and does not leave it out of the comparison. It takes fidelity points off 100, and the measured frame rates stay as they are. The amounts are those that [activity.wtf](https://activity.wtf/method) publishes for a fair run: 5 for each console setting the build does not hold, 10 for each shortcut that was still on, 1 to 10 for draws left out while pipelines are made, 2 for replacement shaders, 3 for a failed G1 or G2 and 2 for a failed G3 or G4. A check without an answer (HOLD) costs nothing and is listed as not checked. The list is in `REVIEW.txt`, in `fair.json` as `fidelity`, and on the Results page. It is Meridian's own count and covers the flight only, not what a build does on its own default settings.
+
+A flight also records its 0.1% low, P99.9, the frames over 50, 100 and 250 ms, the three slowest frames with their zone and second, the share of time in stutters (frames that took more than twice the median of the 60 around them) and the most RAM and video memory. Meridian compares the frames that the build showed with the engine's own frame counter: one for each means that no generated frames are in the result. Frames that a graphics driver adds by itself afterwards are not seen by this check.
+
+`meridian-cli verify --zip <file>` checks anyone's results ZIP without the game: whether files were changed after packing, whether the results follow from the raw frames, whether generated frames were shown and whether the fidelity points match the findings. The hashes are no signature. They show damage and careless edits, but someone who packs a new ZIP can also make new hashes.
 
 The formulas are the kit's, but a flight is not a kit run: `kit` says `Freecam`, times are UTC, there are no screenshots and no draw counts, and `low1_fps` is the mean of the slowest seconds as in the kit, while `frame_low1_fps` is the 1% low of the single frames. Meridian reads the memory and the graphics card once per second during a flight; the graphics card's values need an NVIDIA card. A value that was not measured is missing or null. A build that you added as a program has no source link of its own: `build-info.json` takes the source, version and commit from the build's `BUILD.txt` when that file has the SHA-256 of exactly this program. The ZIP then also has the release's name, for example `larp-rtx-6a9850` instead of `larp-6a9850`.
+
+**Results** has three views for both kits. **Runs** lists every result by track, newest first; runs without a result are hidden until you ask for them. **Compare A/B** puts two results side by side: average FPS, 1% low, P99 frame time and every zone or pass. It refuses pairs with another track, console, frame rate cap or rules, and says when a build did not run with the console settings, the shader heap differs or the PC was busy. **Ranking** shows the fastest builds, each console on its own. For Freecam flights, an open result and a comparison also show the frame times of every zone as a graph to zoom and move, with both flights of a comparison laid over each other zone by zone, and how much of each zone was limited by the GPU or by the processor, the game and the driver. That needs PresentMon's GPU times, which flights up to v0.3 do not have. It is for information only and changes no score.
 
 The Live Console and **Results** show its path. Names of accounts and home folders are taken out of the copies in the ZIP as far as Meridian recognizes them, so check it before you share it.
 
@@ -147,17 +168,25 @@ The choice also counts for flights from the queue. Every result records the SHA-
 `meridian-cli.exe` lies beside `Meridian.exe` and uses the same builds, settings and results. It prints one line of JSON on stdout. Log lines go to stderr: read them or send them to a file, because a full pipe stops the run.
 
 ```powershell
-meridian-cli flight run --build <slug or name> --console series-s [--track <track or route>] --json
+meridian-cli flight run --build <slug or name> --console series-s [--track <track or route>] [--repeat <1 to 10>] [--wait-idle] --json
 meridian-cli kit run --build <slug or name> [--console both|series-s|series-x] [--no-elevate] --json
 meridian-cli status --json
 meridian-cli status --run-id <id> --json
 meridian-cli parity --run-id <id> --json
+meridian-cli verify --zip <results ZIP> --json
 meridian-cli cache clean [--all | --build <slug or name>] [--dry-run] --json
+meridian-cli info
+meridian-cli builds
+meridian-cli queue
+meridian-cli tracks
+meridian-cli runs [--build <slug or name>] [--limit <1 to 500>]
 ```
+
+The last five only show what Meridian has: `info` the active kit, the chosen track, the active run and the number of builds, `builds`, `queue` and `tracks` the lists of the app, and `runs` the past runs, newest first, with FPS, gates and the ids for `status` and `parity`. They print a table, or one line of JSON with `--json`. The app shows all commands under **CLI & MCP**.
 
 `cache clean` frees disk space by deleting shader caches: `cache\<build>` and `freecam\cache\<build>-<console>` in the build folder. Without an option it takes only old builds: those that are no longer in Meridian or cannot run, and those whose cache did not change for 30 days. Builds in the queue are never old. `--all` takes every build and `--build` one. `--dry-run` only shows the file count and the size in GB. Games, saves, builds and results stay, and so does a folder with such files in it (`skipped` in the answer). It does nothing while a run is active. The next run of a build makes its shaders again and takes longer to start. The same is under **Settings**, **Shader caches**.
 
-`flight run` flies Freecam once (`--console` is `series-s` by default, or `series-x`). `--track` chooses a track or route by its name for this flight only; without it the flight uses the one chosen in the app. `kit run` does the whole Activity Kit (Series S and Series X together by default with `--console both`, or one console via `series-s` / `series-x`), leaves a results ZIP and can take hours. On Windows, `kit run` prompts for admin rights (UAC) when started from a non-admin shell so ETW frame capture and NVIDIA/RTSS/Process Lasso settings apply; pass `--no-elevate` to skip. It uses the Activity Kit even when Freecam is chosen in the app. Both print their answer when the run starts and end when it ends. The app and the command line never run at the same time, and **Abort** in the app also stops a run from the command line. `kit run` changes nothing in the queue. It refuses a build that an older kit set up: press **Build** for it in the app first. `--mcp` says that `meridian-mcp`, the server for AI assistants, asks for the run: Meridian then refuses unless **Settings > Let AI assistants start runs** is on. It is off by default.
+`flight run` flies Freecam once (`--console` is `series-s` by default, or `series-x`). `--track` chooses a track or route by its name for this flight only; without it the flight uses the one chosen in the app. `--repeat` flies that often in a row, each with its own results, and `--wait-idle` waits before each flight until other programs are quiet. `kit run` does the whole Activity Kit (Series S and Series X together by default with `--console both`, or one console via `series-s` / `series-x`), leaves a results ZIP and can take hours. On Windows, `kit run` prompts for admin rights (UAC) when started from a non-admin shell so ETW frame capture and NVIDIA/RTSS/Process Lasso settings apply; pass `--no-elevate` to skip. It uses the Activity Kit even when Freecam is chosen in the app. Both print their answer when the run starts and end when it ends. The app and the command line never run at the same time, and **Abort** in the app also stops a run from the command line. `kit run` changes nothing in the queue. It refuses a build that an older kit set up: press **Build** for it in the app first. `--mcp` says that `meridian-mcp`, the server for AI assistants, asks for the run: Meridian then refuses unless **CLI & MCP > Let AI assistants start runs** is on. It is off by default.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -267,7 +296,7 @@ This writes the entry below to the global `opencode.json`:
 }
 ```
 
-Reading states and reports works right away. An assistant can start flights and kit runs only while **Settings > Let AI assistants start runs** is on in Meridian. It is off by default.
+Reading states and reports works right away. An assistant can start flights and kit runs only while **CLI & MCP > Let AI assistants start runs** is on in Meridian. It is off by default.
 
 ## Features
 
@@ -275,6 +304,7 @@ Reading states and reports works right away. An assistant can start flights and 
 - **Freecam flights:** the same camera flight for every build, at Series S (default) or Series X settings, with FPS per zone, a comparison of your builds and a check of the game's log. See [Freecam](#freecam).
 - **Pre-checks:** before a run, Meridian looks for things that spoil it, such as a launcher instead of the engine exe, leftover mod loaders in the game folder or a missing `SDL3.dll`. Kit runs only show these as notes.
 - **Isolated save handling:** each pass gets a fresh save copy; launchers use the generated `DATA_DIR` and `builds/_auto/larp-play.ps1` handoff without touching personal saves.
+- **PC tuning in every result:** memory speed and modules, the graphics card's power limit against its default, and for Freecam flights the real GPU clocks, power and temperature. Windows does not tell programs the memory timings, so you can type them under **Settings**. The comparison says when two results were tuned differently.
 - **1 Hz GPU telemetry:** records NVIDIA and AMD telemetry with graceful fallback to Windows GPU counters, selecting the highest-VRAM adapter where multiple GPUs are present.
 - **Optional shader-cache wipe:** `-WipeShaderCache` clears known cache folders, including `AMD\DxcCache`, and skips locked files safely.
 - **UAC environment forwarding:** all `BENCH_*` variables, including game/build paths and profile settings, are carried across elevation; missing game setup exits non-zero so failed runs are marked failed.
@@ -303,6 +333,7 @@ Prerequisites: Rust/Cargo, Node.js (for the frontend syntax check), Python 3 (fo
 cargo check --locked
 cargo test --locked
 node --check ui/app.js
+node --check ui/frames.js
 cargo test --locked --manifest-path runner/Cargo.toml
 cargo build --release --locked -p meridian
 cargo build --release --locked --manifest-path runner/Cargo.toml
@@ -341,7 +372,7 @@ Do not change `latest.json` on that branch. v0.2.0-rc3, v0.2.0-rc3a and v0.3.0-b
 - **Force a specific Direct3D adapter:** set `BENCH_ENV=LARP_D3D12_ADAPTER=<name>` before launching or in the project environment.
 - **Dry run without ETW:** opt in with `BENCH_ALLOW_NO_ETW=1` when testing pipeline flow without frame capture.
 - **Console windows:** background telemetry helpers, preload scripts, and launcher wrappers are launched hidden; keep live logs visible in the app's **Live Console**.
-- **Failed runs:** **Results** lists runs that failed or were stopped, with the reason. The kit keeps their files in its `results/` folder. Check the Gates & Logs view and the logs in `%TEMP%\DoraBench` (the folder keeps its earlier name, because the kit writes there too) for details.
+- **Failed runs:** **Results** lists runs that failed or were stopped, with the reason. The kit keeps their files in its `results/` folder. Check **Results**, **Gates** and the logs in `%TEMP%\DoraBench` (the folder keeps its earlier name, because the kit writes there too) for details.
 - **Privacy:** result ZIPs scrub Windows user-profile paths, account names, and machine names from packed logs and JSON before archiving.
 - **Report a problem:** **Report Issue** opens a pre-filled GitHub issue in your browser and copies the full log. User names, computer names, e-mail addresses and secrets are taken out. Meridian sends nothing itself: read the text, then submit it on GitHub.
 - **Kit scripts:** `assets/activity-kit` is the source of the Activity Kit. After a change in it, run `python tools/package.py kit` to rebuild `assets/activity-kit.zip`.

@@ -6,8 +6,8 @@
     benchmarks: { title: "Benchmarks", subtitle: "" },
     builds: { title: "Builds", subtitle: "Builds, sources and local executables" },
     freecam: { title: "Freecam", subtitle: "One camera flight, the same for every build" },
-    results: { title: "Results", subtitle: "Run summary, ranking and historical comparison" },
-    gates: { title: "Gates & Logs", subtitle: "Gate checks and failed runs" },
+    results: { title: "Results", subtitle: "Every run, two runs side by side, the ranking and the gates" },
+    tools: { title: "CLI & MCP", subtitle: "Use Meridian from a terminal or through an AI assistant" },
     settings: { title: "Settings", subtitle: "Paths, defaults and appearance" },
   };
 
@@ -20,7 +20,10 @@
   let selectedRunId = null; // null keeps every run row closed
   let resultsTab = null; // "freecam" or "savegame"; follows the active kit until a tab is clicked
   let lastKitKeyForTab = null;
-  let rankDetailsOpen = false;
+  let resultsMode = "runs"; // "runs", "compare", "ranking" or "gates"
+  let gatesPick = { freecam: { build: null, run: null }, savegame: { build: null, run: null } }; // null picks the newest
+  let resultsFilter = { text: "", console: "", failed: false };
+  let comparePicks = { freecam: { a: null, b: null }, savegame: { a: null, b: null } }; // ids; null picks a fitting run
   let rankSort = { key: "avgFps", dir: "desc" };
   let completedZip = "";
   let completedFlight = false;
@@ -32,13 +35,15 @@
   let tauriEventsWired = false;
   let freecam = null; // last freecam_state answer
   let freecamNotice = ""; // why the last flight did not start or finish
-  let freecamForm = { slug: "", consoles: "series-s", cap: "240", skipWarmup: false };
+  let freecamForm = { slug: "", consoles: "series-s", cap: "240", skipWarmup: false, repeats: "1", waitIdle: false };
   let recorder = { phase: "", text: "", error: "", seconds: 0 }; // what the route recorder said last; no phase: it is closed
   let routeName = ""; // the name for the next recorded route, as typed
   let updateState = { checked: false, available: false, version: "", notes: "", status: "Not checked yet.", busy: false, error: "" };
 
   let lastFailure = null; // the last failed run: reason, build, scene, kit, its log and the banner text
   let runScene = ""; // the pass that runs now
+  let pcSpec = {};
+  let capture = null;
   const reportLog = []; // more lines than the console shows, for "Report Issue"
 
   function pushLiveLog(text) {
@@ -50,6 +55,8 @@
     if (reportLog.length > 5000) reportLog.splice(0, reportLog.length - 5000);
     const el = $("#liveConsole");
     if (el) {
+      $("#benchChecklist")?.remove();
+      el.classList.remove("hidden");
       el.textContent = liveLogLines.join("\n");
       el.scrollTop = el.scrollHeight;
     }
@@ -314,6 +321,7 @@
       tell_recorder: async (what, name = "") => await tauriInvoke("tell_recorder", { what, name }),
       start_freecam: async (form) => await tauriInvoke("start_freecam", {
         slug: form.slug, consoles: form.consoles, fpsCap: Number(form.cap), skipWarmup: form.skipWarmup,
+        repeats: Number(form.repeats), waitIdle: form.waitIdle,
       }),
       open_failed_folder: async (name) => {
         const row = (state?.failedRuns || []).find((r) => r.name === name);
@@ -420,6 +428,7 @@
       live_status: async () => await tauriInvoke("get_live_status"),
       export_results_png: async (path = "") => await tauriInvoke("export_results_png", { path: path || null }),
       zip_flight: async (dir) => await tauriInvoke("zip_flight", { dir }),
+      flight_frames: async (dir) => await tauriInvoke("flight_frames", { dir }),
       open_result_zip: async (path) => await tauriInvoke("open_result_zip", { path }),
       open_result_zip_folder: async (path) => await tauriInvoke("open_result_zip_folder", { path }),
       set_background_image: async (path) => await tauriInvoke("set_background_image", { path }),
@@ -481,8 +490,8 @@
     return "";
   }
 
-  const OUTCOME_CLASS = { ok: "pass", warnings: "hold", marked: "hold", watchdog: "watchdog", no_frames: "noframes", cancelled: "cancelled", failed: "fail", unknown: "unknown" };
-  const OUTCOME_LABEL = { ok: "Completed", warnings: "Completed, check failed", marked: "Completed, not comparable", watchdog: "Watchdog Stop", no_frames: "No Frame Data / ETW Lost", cancelled: "Cancelled", failed: "Failed", unknown: "Unknown" };
+  const OUTCOME_CLASS = { ok: "pass", warnings: "hold", busy: "hold", marked: "hold", watchdog: "watchdog", no_frames: "noframes", cancelled: "cancelled", failed: "fail", unknown: "unknown" };
+  const OUTCOME_LABEL = { ok: "Completed", warnings: "Completed, check failed", busy: "Completed, PC was busy", marked: "Completed, not comparable", watchdog: "Watchdog Stop", no_frames: "No Frame Data / ETW Lost", cancelled: "Cancelled", failed: "Failed", unknown: "Unknown" };
 
   function outcomeInfo(item) {
     const out = item && typeof item.outcome === "object" && item.outcome ? item.outcome : null;
@@ -719,15 +728,8 @@
   }
 
   function hardwareSpec() {
-    const results = (state && state.results) || {};
-    const direct = results.screen && results.screen.systemSpecification;
-    if (direct && Object.keys(direct).length) return direct;
-    const runs = Array.isArray(results.runs) ? results.runs : [];
-    for (const run of runs) {
-      const spec = run && run.screen && run.screen.systemSpecification;
-      if (spec && Object.keys(spec).length) return spec;
-    }
-    return {};
+    // Imported results can belong to another PC.
+    return pcSpec;
   }
 
   function renderHardwareStrip() {
@@ -740,13 +742,13 @@
     const gpu = gpuName ? `${gpuName}${gpuMemory}` : "Unavailable";
     const memGb = Number(spec["System Memory (GB)"]);
     const memory = Number.isFinite(memGb) && memGb > 0 ? `${Math.round(memGb)} GB` : "Unavailable";
-    const osName = spec["OS Name"] || spec["OS Version"] || "Windows";
+    const osName = spec["OS Name"] || spec["OS Version"] || ({ linux: "Linux", windows: "Windows" }[state?.project?.platform] || "Unavailable");
     const cards = [["PROCESSOR", cpu], ["GRAPHICS", gpu], ["MEMORY", memory], ["OS", osName]];
     return `<div class="hardware-strip">${cards.map(([label, value]) =>
       `<div class="hardware-card" title="${esc(value)}"><div class="hardware-label">${label}</div><div class="hardware-value">${esc(value)}</div></div>`).join("")}</div>`;
   }
 
-  const FREECAM_KIT_DESC = "Meridian flies the camera along the same track for every build, at Series S settings. You can choose Series X on the Freecam page. Results are kept separate from kit results.";
+  const FREECAM_KIT_DESC = "Fly the same route for every build. Freecam results are separate from Activity Kit results.";
   const ACTIVITY_KIT_DESC = "Plays from save games with scripted input: warm-ups 180 s, then prologue, open world, open world with ray tracing at its lowest, and city, 300 s each.";
 
   function kitDescription(label) {
@@ -796,12 +798,50 @@
         <div class="run-setup-select">${selectHtml("runSetupKit", kitSelectOptions, selected)}</div>
         ${scriptedNote}
       </div>
-      <div class="run-setup-desc">${esc(kitDescription(selected))}</div>
+      <label class="field-label run-setup-label" for="benchConsole">Queue console</label>
+      <div class="run-setup-select">${selectHtml("benchConsole", [
+        { value: "", label: selectedKey === "freecam" ? "Default (Series S)" : "Kit defaults" },
+        ...FREECAM_CONSOLES.slice(0, 2)
+      ], project.benchmarkConsole || "")}</div>
+      <div class="run-setup-desc" id="benchConsoleHint">${esc(consoleHint(project.benchmarkConsole, selected))}</div>
       <button class="btn btn-sm" id="openKitSettings">Open kit settings</button>
+      <div class="bench-build-group">
       <label class="field-label run-setup-label" for="runSetupBuild">Build</label>
       ${buildPicker}
       <button class="btn btn-sm btn-primary" id="benchBuildSelected" ${!selectedCard || buildBlocked ? "disabled" : ""} title="${esc(buildTitle)}">Build</button>
+      </div>
     </div>`;
+  }
+
+  function consoleHint(value, kit) {
+    if (value === "series-x") return "All queued runs use Series X. 16 GB VRAM recommended. With 12 GB or less the game can crash.";
+    if (value === "series-s") return "All queued runs use Series S. 12 GB VRAM recommended.";
+    return kitDescription(kit);
+  }
+
+  function setupChecklist() {
+    const rows = [];
+    const row = (ok, name, detail) => rows.push(`<li><span class="setup-mark">${ok ? "✓" : "○"}</span><div><strong>${esc(name)}</strong><div>${esc(detail)}</div></div></li>`);
+    const project = state.project || {};
+    row(capture?.gameReady, "Game executable", !capture ? "Checking game path…" : capture.gameReady ? (project.game || "Found in the kit configuration.") : "Check the game path in Settings.");
+    const card = selectedBenchBuild();
+    row(card && !card.blocked && buildHasExe(card), "Build", card ? `${card.name || card.slug} · ${buildStatusFor(card)}` : "Add a build to get started.");
+    if (project.platform === "linux") {
+      row(capture?.proton, "Proton", capture?.proton ? "Proton found." : capture?.multiple ? "Select one Proton version in config.linux.json." : capture ? "Check the Proton path with run-linux.sh --check." : "Checking Steam folders…");
+      row(capture?.mangohud, "MangoHud", capture?.mangohud ? "Vulkan layer found. Logging is checked during the first pass." : capture?.disabled ? "Logging disabled in config.linux.json." : capture ? "Check the MangoHud Vulkan layer with run-linux.sh --check." : "Checking Vulkan layers…");
+      if (activeKitKey() === "freecam") row(false, "Linux runs", "Select Activity Kit. Freecam requires Windows.");
+    } else if (project.platform === "windows") {
+      const problem = state.presentmonProblem || (capture?.mayRecord === false ? "Frame capture requires permission. Check Settings." : "");
+      row(!problem && capture?.mayRecord, "PresentMon", problem || (capture?.mayRecord ? "Capture permissions available." : "Checking capture permissions…"));
+    }
+    const count = (state.queue || []).filter(q => !q.paused).length;
+    row(count, "Run queue", count ? `${count} unpaused. Choose Run Selected or Run Queue.` : "Queue a build from Builds.");
+    return `<section id="benchChecklist"><h3>Before you run</h3><ul>${rows.join("")}</ul></section>`;
+  }
+
+  function refreshChecklist() {
+    const list = $("#benchChecklist");
+    if (list) list.outerHTML = setupChecklist();
   }
 
   function renderBenchmarks() {
@@ -846,7 +886,8 @@
         <section class="bench-main">
           <div class="glass-card console-card">
             <div class="console-head"><h2>Live Console</h2><div class="console-head-actions"><span class="console-sub">run:log</span><button class="btn btn-sm console-logs-btn" id="openLiveLogsFolder" title="Open the folder with the logs">Open Logs Folder</button></div></div>
-            <pre class="live-console" id="liveConsole">${esc(consoleText)}</pre>
+            ${!liveLogLines.length && !state.live?.running ? setupChecklist() : ""}
+            <pre class="live-console ${!liveLogLines.length && !state.live?.running ? "hidden" : ""}" id="liveConsole">${esc(consoleText)}</pre>
           </div>
         </section>
         <aside class="bench-side">
@@ -865,6 +906,19 @@
   }
 
   function wireBenchmarks() {
+    const consoleSelect = $("#benchConsole");
+    if (consoleSelect) consoleSelect.onchange = async () => {
+      const value = consoleSelect.value;
+      consoleSelect.disabled = true;
+      try {
+        await tauriInvoke("set_benchmark_console", { console: value });
+        state.project.benchmarkConsole = value;
+        if ($("#benchConsoleHint")) $("#benchConsoleHint").textContent = consoleHint(value, $("#runSetupKit")?.value);
+      } catch (err) {
+        consoleSelect.value = state.project.benchmarkConsole || "";
+        toast(String(err));
+      } finally { consoleSelect.disabled = false; }
+    };
     wireQueue();
     const abort = $("#abortRun");
     if (abort) abort.onclick = () => { pushLiveLog("Abort requested"); call("abort_run"); };
@@ -886,6 +940,7 @@
     const runBuild = $("#runSetupBuild");
     if (runBuild) runBuild.onchange = () => {
       selectedBuildSlug = runBuild.value || null;
+      refreshChecklist();
       const card = (state.builds || []).find((b) => b.slug === selectedBuildSlug) || null;
       const buildBtn = $("#benchBuildSelected");
       if (buildBtn) {
@@ -954,7 +1009,7 @@
           <button class="icon-btn" data-build-open="${slug}" ${card.folder ? `title="Open Folder: ${esc(card.folder)}" aria-label="Open Folder"` : `disabled title="Build folder not created yet" aria-label="Build folder not created yet" aria-disabled="true"`}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Zm2 3v9h14V9H5Z"/></svg>
           </button>
-          <button class="btn btn-sm btn-danger row-delete" data-build-delete="${slug}" title="Removes the build from Meridian's list. Its files stay on this PC.">Remove from Meridian</button>
+          <button class="btn btn-sm btn-danger row-delete" data-build-delete="${slug}" title="Removes the build and deletes its files in the build folder. Results stay.">Remove from Meridian</button>
         </div></td>
       </tr>`;
     }).join("");
@@ -1151,9 +1206,11 @@
         const confirmLines = [
           `Remove "${name}" from Meridian?`,
           "",
-          "Only the list entry goes away. The build's files stay on this PC",
+          `This deletes its source, build and shader caches in Meridian's build folder. It cannot be undone, and changes you made to the source there are lost.`,
+          "",
+          "Results stay. A program you added from another folder stays too.",
         ];
-        if (folder) confirmLines.push("", `Folder: ${folder}`);
+        if (folder) confirmLines.push("", `Program: ${folder}`);
         if (!window.confirm(confirmLines.join("\n"))) return;
         const result = await call("delete_build", slug);
         if (result && result.ok) {
@@ -1609,9 +1666,12 @@
     if (el) el.focus({ preventScroll: true });
   }
 
-  function selectRun(id, focusSelector) {
+  function selectRun(id) {
     selectedRunId = id;
-    rerenderResults(focusSelector);
+    resultsMode = "runs";
+    resultsFilter = { ...resultsFilter, text: "", console: "" };
+    rerenderResults((root) => $$("[data-run-toggle]", root).find((btn) => btn.dataset.runToggle === id));
+    $(".run-row.open")?.scrollIntoView({ block: "nearest" });
   }
 
   function toggleRunRow(id) {
@@ -1624,6 +1684,7 @@
     resultsTab = next;
     lastKitKeyForTab = activeKitKey();
     selectedRunId = null;
+    resultsFilter = { ...resultsFilter, text: "", console: "" };
     rerenderResults((root) => $$("[data-results-tab]", root).find((btn) => btn.dataset.resultsTab === next) || (focus ? root : null));
   }
 
@@ -1647,6 +1708,7 @@
     const run = runByZip(completedZip);
     selectedRunId = run ? run.id : null;
     resultsTab = completedFlight ? "freecam" : "savegame";
+    resultsMode = "runs";
     lastKitKeyForTab = activeKitKey();
     current = "results";
     renderAll();
@@ -1727,14 +1789,17 @@
     return ids;
   }
 
-  // Linux runs go through Proton and are measured by another tool, so they get their own ranking.
+  // Only finished runs of the same kit, console and system share a ranking. Linux runs go through Proton and are measured by another tool.
   function renderRanking(runs, selected) {
-    const linux = runs.filter(isLinuxRun);
-    const windows = runs.filter((run) => !isLinuxRun(run));
-    return [
-      windows.length ? renderRankTable(windows, selected, "rankingCard", linux.length ? "Comparison / Ranking: Windows" : "Comparison / Ranking") : "",
-      linux.length ? renderRankTable(linux, selected, windows.length ? "rankingCardLinux" : "rankingCard", "Comparison / Ranking: Linux (Proton)") : "",
-    ].join("");
+    const groups = new Map();
+    for (const run of newestFirst(runs)) {
+      const entry = kitEntry(run);
+      if (!entry.usable) continue;
+      if (!groups.has(entry.group)) groups.set(entry.group, { title: entry.groupTitle, runs: [] });
+      groups.get(entry.group).runs.push(run);
+    }
+    return [...groups.values()].map((group, index) => renderRankTable(group.runs, selected, `rankingCard${index || ""}`, group.title)).join("")
+      || `<div class="glass-card empty-state">No finished Activity Kit runs to rank yet.</div>`;
   }
 
   function renderRankTable(runs, selected, cardId, title) {
@@ -1752,7 +1817,6 @@
       return `<tr class="rank-row ${run.id === selected.id ? "selected" : ""}" data-run-row="${esc(run.id)}">
               <td class="rank-no mono ${rank === 1 ? "first" : ""}">${rank ? `#${rank}` : "-"}</td>
               <td class="rank-build" title="${esc(run.label)}"><strong>${esc(run.build || run.label)}</strong><div class="rank-sub mono">${esc(runRefText(run) || run.label)}</div></td>
-              <td>${esc(run.profile || "-")}<div class="rank-sub">${esc(run.kit || "")}</div></td>
               <td class="num mono rank-avg">${esc(oneDecimal(run.avgFps))}</td>
               <td class="num mono">${esc(oneDecimal(run.low1Fps))}</td>
               <td class="num mono">${esc(oneDecimal(run.low01Fps))}</td>
@@ -1767,9 +1831,9 @@
     }).join("");
     return `<div class="glass-card rank-card" id="${cardId}">
         <h2 class="card-title">${esc(title)}</h2>
-        <p class="card-sub">Ranked by Avg FPS. Delta is the Avg FPS difference from run #1. Click a row to load that run above.</p>
+        <p class="card-sub">Ranked by Avg FPS. Delta is the Avg FPS difference from run #1. Click a row to open that run.</p>
         <div class="table-wrap rank-wrap"><table class="rank-table">
-          <thead><tr><th>Rank</th><th>Build / Commit</th><th>Preset</th>${sortHead("avgFps")}${sortHead("low1Fps")}${sortHead("low01Fps")}${sortHead("frameTimeMs")}<th class="num" title="Avg FPS difference from run #1">Delta vs #1</th>${sortHead("date", "Status / ")}<th></th></tr></thead>
+          <thead><tr><th>Rank</th><th>Build / Commit</th>${sortHead("avgFps")}${sortHead("low1Fps")}${sortHead("low01Fps")}${sortHead("frameTimeMs")}<th class="num" title="Avg FPS difference from run #1">Delta vs #1</th>${sortHead("date", "Status / ")}<th></th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>
       </div>`;
@@ -1783,14 +1847,14 @@
     const date = runDateText(run);
     const title = [name, ref, isLinuxRun(run) ? "Linux" : "", run.profile, run.kit, date].filter(Boolean).join(DOT);
     return `<div class="run-row ${open ? "open" : ""}" role="listitem">
-      <button class="run-row-head" type="button" data-run-toggle="${esc(run.id)}" aria-expanded="${open}" aria-controls="${detailId}" title="${esc(title)}">
-        <span class="run-cell run-cell-build"><span class="run-cell-name"><strong>${esc(name)}</strong>${linuxPill(run)}</span>${ref ? `<span class="run-cell-sub mono">${esc(ref)}</span>` : ""}</span>
+      <div class="run-row-line"><button class="run-row-head" type="button" data-run-toggle="${esc(run.id)}" aria-expanded="${open}" aria-controls="${detailId}" title="${esc(title)}">
+        <span class="run-cell run-cell-build"><span class="run-cell-name"><strong>${esc(name)}</strong>${linuxPill(run)}${comparePill(run.id)}</span>${ref || run.profile ? `<span class="run-cell-sub mono">${esc([ref, run.profile].filter(Boolean).join(DOT))}</span>` : ""}</span>
         <span class="run-cell run-cell-date mono">${esc(date || "-")}</span>
         <span class="run-cell run-cell-status">${runStatusPill(run)}</span>
         <span class="run-cell run-cell-num mono"><span class="run-cell-k">Avg FPS</span>${esc(oneDecimal(run.avgFps))}</span>
         <span class="run-cell run-cell-num mono"><span class="run-cell-k">1% Low</span>${esc(oneDecimal(run.low1Fps))}</span>
         <span class="run-cell run-cell-chev" aria-hidden="true">&#9662;</span>
-      </button>
+      </button>${comparePickButton(kitEntry(run))}</div>
       ${open ? `<div class="run-row-detail" id="${detailId}" role="region" aria-label="${esc(`Expanded details for ${name}`)}">
         ${outcomeReasonHtml(run)}
         ${renderRunDetail(run, isNewest, passNames, activePass)}
@@ -1813,14 +1877,14 @@
     const badge = outcomePill(row, row.status || "-", badgeClass(row.status));
     const title = [name, version, row.failureKind, row.reason].filter(Boolean).join(DOT);
     return `<div class="run-row run-row-failed ${open ? "open" : ""}" role="listitem">
-      <button class="run-row-head" type="button" data-run-toggle="${esc(id)}" aria-expanded="${open}" aria-controls="${detailId}" title="${esc(title)}">
+      <div class="run-row-line"><button class="run-row-head" type="button" data-run-toggle="${esc(id)}" aria-expanded="${open}" aria-controls="${detailId}" title="${esc(title)}">
         <span class="run-cell run-cell-build"><strong>${esc(name)}</strong>${version ? `<span class="run-cell-sub mono">${esc(version)}</span>` : ""}</span>
         <span class="run-cell run-cell-date mono">${esc(date || "-")}</span>
         <span class="run-cell run-cell-status">${badge}</span>
         <span class="run-cell run-cell-num mono"><span class="run-cell-k">Avg FPS</span>-</span>
         <span class="run-cell run-cell-num mono"><span class="run-cell-k">1% Low</span>-</span>
         <span class="run-cell run-cell-chev" aria-hidden="true">&#9662;</span>
-      </button>
+      </button><span></span></div>
       ${open ? `<div class="run-row-detail" id="${detailId}" role="region" aria-label="${esc(`Expanded details for ${name}`)}">
         ${outcomeReasonHtml(row)}
         <div class="glass-card failed-run-card">
@@ -1841,6 +1905,10 @@
   }
 
   function renderSavegameResults(runs, failed, data) {
+    if (resultsMode === "gates") {
+      const entries = runs.map(kitGates);
+      return renderGates("savegame", [...entries, ...looseReceipt(entries)], failed);
+    }
     const orderedRuns = newestFirst(runs);
     const orderedFailed = failed.slice().sort((a, b) => String(b.name || "").localeCompare(String(a.name || "")));
     const passNames = passIdsForRuns(runs);
@@ -1864,44 +1932,370 @@
     const brokenNotice = broken.length
       ? `Warning: ${broken.map((item) => `${item.label || "run"} (${item.status || "no readable results"})`).join(", ")} could not be read, so it contributes no results.`
       : "";
-    const runRows = orderedRuns.map((run, index) =>
+    const notices = `${staleNotice ? `<div class="glass-card inline-notice" role="status">${esc(staleNotice)}</div>` : ""}
+      ${brokenNotice ? `<div class="glass-card inline-notice" role="alert">${esc(brokenNotice)}</div>` : ""}`;
+    if (resultsMode === "compare") return renderCompare("savegame", runs.map(kitEntry));
+    if (resultsMode === "ranking") {
+      return runs.length ? `${notices}${renderRanking(runs, openRun || defaultRunForList)}${renderKitHistory(data.history || [], passNames, activePass)}`
+        : `<div class="glass-card empty-state">No Activity Kit runs to rank yet.</div>`;
+    }
+    if (!orderedRuns.length && !orderedFailed.length) {
+      return `<div class="glass-card empty-state">No Activity Kit runs yet. Pick a build on the Benchmarks page and run it with the Activity Kit.</div>`;
+    }
+    const hasResult = (run) => toNum(run.avgFps) !== null;
+    const shownRuns = orderedRuns.filter((run) => (resultsFilter.failed || hasResult(run) || run.id === selectedRunId) && matchesFilter([run.build, run.label, runRefText(run), run.kit], run.profile));
+    const shownFailed = resultsFilter.failed ? orderedFailed.filter((row) => matchesFilter([row.build, row.name, row.version], "")) : [];
+    const runRows = shownRuns.map((run, index) =>
       renderRunRow(run, index, Boolean(defaultRunForList && run.id === defaultRunForList.id), passNames, activePass)).join("");
-    const failedRows = orderedFailed.map((row, index) => renderFailedRow(row, orderedRuns.length + index)).join("");
-    const hasRows = orderedRuns.length + orderedFailed.length > 0;
-    const listHtml = hasRows
-      ? `<div class="glass-card results-list-card" role="list">${runRows}${failedRows}</div>`
-      : `<div class="glass-card empty-state">No Activity Kit runs yet. Pick a build on the Benchmarks page and run it with the Activity Kit.</div>`;
-    const history = data.history || [];
-    const visibleHistory = history.filter((h) => activePass === ALL_PASSES || String(h.pass ?? "").trim() === activePass);
+    const failedRows = shownFailed.map((row, index) => renderFailedRow(row, shownRuns.length + index)).join("");
+    return `${notices}
+      ${renderResultsFilter(orderedRuns.map((run) => run.profile), orderedFailed.length + orderedRuns.filter((run) => !hasResult(run)).length)}
+      ${runRows || failedRows ? `<div class="glass-card results-list-card" role="list">${runRows}${failedRows}</div>` : NOTHING_SHOWN}`;
+  }
+
+  function renderKitHistory(history, passNames, activePass) {
+    if (!history.length) return "";
+    const visible = history.filter((h) => activePass === ALL_PASSES || String(h.pass ?? "").trim() === activePass);
     const passFilter = passNames.length ? `<div class="results-pass-filter">
-        <span class="field-label">Pass filter</span>
+        <span class="field-label">Pass</span>
         <div class="results-tabs">${[ALL_PASSES, ...passNames].map((name) =>
           `<button class="tab-btn ${activePass === name ? "active" : ""}" data-result-tab="${esc(name)}">${esc(name)}</button>`).join("")}</div>
       </div>` : "";
-    const ranking = runs.length
-      ? renderRanking(runs, openRun || defaultRunForList)
-      : `<div class="empty-state">No save-game runs to rank yet.</div>`;
-    const legacyHistory = history.length ? `<div class="glass-card">
-        <h2 class="card-title">Historical Comparison</h2>
+    return `<div class="glass-card">
+        <h2 class="card-title">All passes</h2>
+        ${passFilter}
         <div class="table-wrap"><table>
           <thead><tr><th>Result</th><th>Scope</th><th>Pass</th><th>Status</th><th>Gate</th><th>Capture FPS</th><th>Game FPS</th><th>P99 ms</th><th>RAM MiB</th></tr></thead>
-          <tbody>${visibleHistory.length ? visibleHistory.slice().reverse().map((h) => `<tr>
+          <tbody>${visible.length ? visible.slice().reverse().map((h) => `<tr>
             <td>${esc(h.label)}${linuxPill(h)}</td><td>${esc(h.scope)}</td><td>${esc(h.pass)}</td><td>${pill(h.status)}</td>
             <td>${pill(h.gateOverall || "-")}</td>
             <td class="mono">${esc(h.capture ?? "-")}</td><td class="mono">${esc(h.game ?? "-")}</td>
             <td class="mono">${esc(h.p99 ?? "-")}</td><td class="mono">${esc(h.ram ?? "-")}</td></tr>`).join("") : `<tr><td colspan="9" class="empty-state">No pass rows for this selection.</td></tr>`}</tbody>
         </table></div>
-      </div>` : "";
-    const details = `<details class="results-details glass-card" id="resultsDetails"${rankDetailsOpen ? " open" : ""}>
-        <summary>Ranking and pass filter</summary>
-        ${passFilter}
-        ${ranking}
-        ${legacyHistory}
-      </details>`;
-    return `${staleNotice ? `<div class="glass-card inline-notice" role="status">${esc(staleNotice)}</div>` : ""}
-      ${brokenNotice ? `<div class="glass-card inline-notice" role="alert">${esc(brokenNotice)}</div>` : ""}
-      ${listHtml}
-      ${details}`;
+      </div>`;
+  }
+
+  // ------------------------------------------------- results: filter
+  const NOTHING_SHOWN = `<div class="glass-card empty-state">Nothing matches the filter.</div>`;
+
+  function matchesFilter(texts, consoleName) {
+    const wanted = resultsFilter.text.trim().toLowerCase();
+    return (!wanted || texts.some((text) => String(text || "").toLowerCase().includes(wanted)))
+      && (!resultsFilter.console || consoleName === resultsFilter.console);
+  }
+
+  function renderResultsFilter(consoleNames, failedCount) {
+    const names = [...new Set(consoleNames.filter(Boolean))].sort();
+    return `<div class="results-filter">
+        <input type="search" id="resultsSearch" class="results-search" placeholder="Search builds" aria-label="Search builds" value="${esc(resultsFilter.text)}">
+        ${names.length > 1 ? selectHtml("resultsConsole", [{ value: "", label: "All consoles" }, ...names], resultsFilter.console) : ""}
+        ${failedCount ? `<label class="results-check"><input type="checkbox" id="resultsFailed" ${resultsFilter.failed ? "checked" : ""}> Show ${failedCount} without a result</label>` : ""}
+      </div>`;
+  }
+
+  // ------------------------------------------------- results: two runs side by side
+  // A flight and a kit run in the same words. `group`: only runs with the same one may be compared.
+  /** Why a build did not run with the console's settings, or nothing. A check without an answer is no failure. */
+  function settingsFailure(parity) {
+    if (/^(fail|reject)/i.test(String(parity?.status || ""))) {
+      return [...new Set(String(parity.detail || "the check says FAIL").split("; ").map((part) => part.replace(/^shortcut_or_override: /, "")))].join("; ");
+    }
+    // The Activity Kit lists each value that was wrong, by pass.
+    const wrong = [].concat(parity?.findings || []).flatMap((finding) => Object.entries((finding && finding.wrong) || {}).map(([key, value]) => `${key} (${value})`));
+    return [...new Set(wrong)].join(", ");
+  }
+
+  /** The usable flights that were flown in one go with this one, itself included, in their order. */
+  function seriesFlights(flight) {
+    const id = flight.series?.id;
+    if (!id) return [];
+    return (freecam?.history || []).filter((one) => one.series?.id === id && one.comparable && Number.isFinite(one.measured?.fps))
+      .sort((x, y) => x.series.index - y.series.index);
+  }
+
+  /** How far equal flights lie apart. Nothing with fewer than two. */
+  function seriesSpread(flights) {
+    if (flights.length < 2) return null;
+    const about = (values) => {
+      const sorted = values.filter(Number.isFinite).sort((x, y) => x - y);
+      if (sorted.length < 2) return null;
+      const middle = sorted.length / 2;
+      const mean = sorted.reduce((sum, value) => sum + value, 0) / sorted.length;
+      return { mean, median: sorted.length % 2 ? sorted[Math.floor(middle)] : (sorted[middle - 1] + sorted[middle]) / 2,
+        min: sorted[0], max: sorted[sorted.length - 1], percent: mean > 0 ? ((sorted[sorted.length - 1] - sorted[0]) / mean) * 100 : 0 };
+    };
+    return { count: flights.length, avg: about(flights.map((one) => one.measured.fps)), low1: about(flights.map((one) => toNum(one.measured.low_1pct_fps))) };
+  }
+
+  function seriesHtml(flight) {
+    if (!flight.series) return "";
+    const spread = seriesSpread(seriesFlights(flight));
+    const place = `Flight ${flight.series.index} of ${flight.series.count}`;
+    if (!spread) return `<div class="hint">${place} in one go. The spread shows when two of them have a result.</div>`;
+    const line = (label, one) => one ? `<div class="kv"><span class="k">${label}</span><span class="v">mean ${oneDecimal(one.mean)}, median ${oneDecimal(one.median)}, from ${oneDecimal(one.min)} to ${oneDecimal(one.max)} FPS (spread ${oneDecimal(one.percent)}%)</span></div>` : "";
+    return `<details class="flight-findings" open><summary>${place}, ${spread.count} with a result</summary>${line("Average FPS", spread.avg)}${line("1% low", spread.low1)}</details>`;
+  }
+
+  /** The settings that the two builds said they ran with, where they differ. */
+  function settingsDiffHtml(a, b) {
+    const missing = [a.settings ? "" : "A", b.settings ? "" : "B"].filter(Boolean).join(" and ");
+    if (missing) return `<div class="glass-card"><h2 class="card-title">Settings</h2><div class="hint">There is no record of the settings that ${missing} ran with, so they cannot be compared one by one.</div></div>`;
+    const keys = [...new Set([...Object.keys(a.settings), ...Object.keys(b.settings)])].sort();
+    const both = keys.filter((key) => key in a.settings && key in b.settings);
+    const differ = both.filter((key) => a.settings[key] !== b.settings[key]);
+    const single = keys.filter((key) => !both.includes(key));
+    const row = (key) => `<tr><td class="mono">${esc(key)}</td><td class="mono">${esc(a.settings[key] ?? "not reported")}</td><td class="mono">${esc(b.settings[key] ?? "not reported")}</td></tr>`;
+    const table = (rows) => `<div class="table-wrap"><table class="cmp-table"><thead><tr><th>Setting</th><th>A</th><th>B</th></tr></thead><tbody>${rows.map(row).join("")}</tbody></table></div>`;
+    const same = both.length - differ.length;
+    return `<div class="glass-card"><h2 class="card-title">Settings</h2>
+        <div class="hint">${!both.length ? "The two builds report no setting in common." : differ.length ? `${differ.length} of ${both.length} settings that both report differ.` : `All ${same} settings that both report are the same.`}</div>
+        ${differ.length ? table(differ) : ""}
+        ${single.length ? `<details class="flight-findings"><summary>Reported by only one of them: ${single.length}</summary>${table(single)}</details>` : ""}</div>`;
+  }
+
+  function flightEntry(flight) {
+    const report = flight.measured || {};
+    const group = flightGroup(flight);
+    const heap = flight.nvidia_heap?.active_mb;
+    return {
+      id: flightRowId(flight), name: flight.build || flight.slug || "Flight", version: [flight.version, flight.ref].filter(Boolean).join(" ") || flight.slug || "",
+      date: flightDateShort(flight.started_utc), time: Date.parse(flight.started_utc || "") || 0, console: flight.console_label || flight.console || "",
+      group: group.key, groupTitle: group.title, usable: Boolean(flight.comparable) && Number.isFinite(report.fps), busy: flight.background?.busy === true,
+      unchecked: !flight.background, settingsFail: settingsFailure(flight.check?.parity), fidelity: flight.fidelity?.score,
+      facts: { Track: flightTrack(flight), Console: flight.console_label || flight.console, "Frame rate cap": flight.fps_cap, Rules: flight.rules || "before 23 Dec 2026",
+        "Flight program": flight.backend || `VIrage ${flight.virage_version || flight.tool?.version || "unknown"}` },
+      soft: { "Shader heap": heap ? `${heap} MB` : "Windows default" }, tuning: flightTuning(flight),
+      dir: flight.dir || "", settings: flight.settings || null, spread: seriesSpread(seriesFlights(flight)),
+      avg: toNum(report.fps), low1: toNum(report.low_1pct_fps), p99: toNum(report.p99_ms),
+      more: { low01: toNum(flight.quality?.low_01pct_fps), stutter: toNum(flight.quality?.stutter_pct), ram: toNum(flight.quality?.ram_peak_mb), vram: toNum(flight.quality?.vram_peak_mb) },
+      parts: (report.passes || []).map((pass) => ({ key: `${pass.index}|${pass.name}`, label: zoneLabel(pass), avg: toNum(pass.fps), low1: toNum(pass.low_1pct_fps),
+        busy: (flight.background?.zones || []).some((zone) => zone.index === pass.index && zone.busy_seconds > 0) })),
+    };
+  }
+
+  const TUNING = ["Memory Speed", "Memory Modules", "Memory Timings (typed by the user)", "GPU Power Limit"];
+  function kitTuning(run) {
+    const spec = run.screen?.systemSpecification || {};
+    return Object.fromEntries(TUNING.filter((key) => spec[key]).map((key) => [key, String(spec[key])]));
+  }
+
+  function kitEntry(run) {
+    const platform = isLinuxRun(run) ? "Linux" : "Windows";
+    const code = outcomeInfo(run)?.code;
+    const heap = toNum(run.applied_nvidia_heap_mb);
+    return {
+      id: run.id, name: run.build || run.label || "Run", version: runRefText(run), date: runDateText(run), time: runTime(run) ?? 0, console: run.profile || "",
+      group: `${platform}|${run.kit || ""}|${run.profile || ""}`, groupTitle: [run.kit, run.profile, platform].filter(Boolean).join(DOT),
+      usable: toNum(run.avgFps) !== null && !["failed", "cancelled", "watchdog", "no_frames"].includes(code), busy: false,
+      unchecked: true, settingsFail: settingsFailure(run.gateReceipt?.parity),
+      facts: { Kit: run.kit, Console: run.profile, System: platform }, soft: heap ? { "Shader heap": `${heap} MB` } : {}, tuning: kitTuning(run),
+      avg: toNum(run.avgFps), low1: toNum(run.low1Fps), p99: run.frameTimeDerived ? null : toNum(run.frameTimeMs),
+      parts: runPassRows(run).map((row) => ({ key: String(row.pass ?? "").trim(), label: String(row.pass ?? ""), avg: toNum(row.avgFps), low1: toNum(row.low1Fps), busy: false })),
+    };
+  }
+
+  /** Runs that nobody chose: the newest one, and the newest of another build that may be compared with it. */
+  function comparePair(kit, entries) {
+    const usable = entries.filter((entry) => entry.usable).sort((x, y) => y.time - x.time);
+    const picks = comparePicks[kit];
+    const find = (id) => usable.find((entry) => entry.id === id) || null;
+    const partner = (one) => one && (usable.find((entry) => entry.id !== one.id && entry.group === one.group && entry.name !== one.name)
+      || usable.find((entry) => entry.id !== one.id && entry.group === one.group)) || null;
+    let a = find(picks.a);
+    let b = find(picks.b);
+    if (!a && !b) {
+      b = usable.find((entry) => partner(entry)) || null;
+      a = partner(b);
+    } else if (!a) a = partner(b);
+    else if (!b) b = partner(a);
+    return { a, b, usable };
+  }
+
+  function comparePill(id) {
+    const picks = comparePicks[resultsTab === "freecam" ? "freecam" : "savegame"];
+    const letter = picks.a === id ? "A" : picks.b === id ? "B" : "";
+    return letter ? `<span class="cmp-letter cmp-${letter.toLowerCase()}">${letter}</span>` : "";
+  }
+
+  function comparePickButton(entry) {
+    if (!entry.usable) return "<span></span>";
+    const picks = comparePicks[resultsTab === "freecam" ? "freecam" : "savegame"];
+    const picked = picks.a === entry.id || picks.b === entry.id;
+    const label = picked ? "Picked" : picks.a ? "Compare with A" : "Compare";
+    return `<button class="btn btn-sm run-compare" type="button" data-compare-pick="${esc(entry.id)}" aria-pressed="${picked}" title="${picked ? "Take it out of the comparison" : picks.a ? "Open the comparison with A" : "Pick this as A, then pick another one"}">${label}</button>`;
+  }
+
+  /** Percent that `b` differs from `a`. */
+  const percentOff = (a, b) => (a === null || b === null || a <= 0 ? null : ((b - a) / a) * 100);
+
+  function deltaHtml(a, b, lowerIsBetter = false) {
+    const percent = percentOff(a, b);
+    if (percent === null) return `<span class="cmp-delta">-</span>`;
+    const text = signedDecimal(percent);
+    const better = lowerIsBetter ? percent < 0 : percent > 0;
+    return `<span class="cmp-delta ${text === "0.0" ? "" : better ? "better" : "worse"}">${text}%</span>`;
+  }
+
+  function compareVerdict(a, b) {
+    const different = Object.keys(a.facts).filter((key) => String(a.facts[key] ?? "") !== String(b.facts[key] ?? ""))
+      .map((key) => `${key}: ${a.facts[key] || "unknown"} and ${b.facts[key] || "unknown"}`);
+    if (a.group !== b.group) return { fair: false, cls: "bad", title: "These two cannot be compared", notes: different };
+    const notes = [...new Set([...Object.keys(a.soft), ...Object.keys(b.soft)])].filter((key) => a.soft[key] !== b.soft[key])
+      .map((key) => `${key}: ${a.soft[key] || "unknown"} and ${b.soft[key] || "unknown"}`);
+    // Older results do not have these, which says nothing about a difference.
+    for (const key of TUNING) if (a.tuning[key] && b.tuning[key] && a.tuning[key] !== b.tuning[key]) notes.push(`${key}: ${a.tuning[key]} and ${b.tuning[key]}`);
+    for (const [letter, one] of [["A", a], ["B", b]]) {
+      if (one.settingsFail) notes.push(`${letter} did not run with the console settings${Number.isFinite(one.fidelity) ? ` (fidelity ${one.fidelity} of 100)` : ""}: ${one.settingsFail}`);
+      if (one.busy) notes.push(`Other programs loaded the PC during ${letter}. Fly it again to be sure.`);
+    }
+    const apart = percentOff(a.avg, b.avg);
+    const spread = Math.max(a.spread?.avg?.percent ?? -1, b.spread?.avg?.percent ?? -1);
+    if (apart !== null && spread >= 0 && Math.abs(apart) <= spread) notes.push(`The difference in average FPS (${Math.abs(apart).toFixed(1)}%) is not larger than the spread between repeated flights (${spread.toFixed(1)}%), so it may be chance.`);
+    const unchecked = [a.unchecked ? "A" : "", b.unchecked ? "B" : ""].filter(Boolean).join(" and ");
+    return { fair: true, cls: notes.length ? "warn" : "good", title: notes.length ? "Comparable, but look at this first" : "Fair comparison", notes, unchecked };
+  }
+
+  function compareSentence(a, b) {
+    const avg = percentOff(a.avg, b.avg);
+    const low = percentOff(a.low1, b.low1);
+    const [nameA, nameB] = a.name === b.name ? [`${a.name} (A)`, `${b.name} (B)`] : [a.name, b.name];
+    const words = (percent, more, less) => `${Math.abs(percent).toFixed(1)}% ${percent > 0 ? more : less}`;
+    const first = avg === null ? "" : Math.abs(avg) < 0.05 ? `${nameB} is as fast as ${nameA}` : `${nameB} is ${words(avg, "faster", "slower")} than ${nameA}`;
+    return first && low !== null && Math.abs(low) >= 0.05 ? `${first}. Its 1% low is ${words(low, "higher", "lower")}.` : first && `${first}.`;
+  }
+
+  function compareSelect(kit, side, entries, chosen, other) {
+    const option = (entry) => `<option value="${esc(entry.id)}" ${chosen && entry.id === chosen.id ? "selected" : ""} ${other && entry.id === other.id ? "disabled" : ""}>${esc([entry.name, `${oneDecimal(entry.avg)} FPS`, entry.console, entry.date.slice(5), entry.version !== entry.name ? entry.version : ""].filter(Boolean).join(DOT))}</option>`;
+    const groups = new Map();
+    entries.forEach((entry) => { if (!groups.has(entry.group)) groups.set(entry.group, { title: entry.groupTitle, entries: [] }); groups.get(entry.group).entries.push(entry); });
+    return `<div class="cmp-pick"><label class="cmp-letter cmp-${side}" for="compare-${side}">${side.toUpperCase()}</label>
+      <div class="select-wrap"><select id="compare-${side}" data-compare-side="${side}" data-compare-kit="${kit}">
+        ${[...groups.values()].map((group) => `<optgroup label="${esc(group.title)}">${group.entries.map(option).join("")}</optgroup>`).join("")}</select>
+        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>`;
+  }
+
+  function renderCompare(kit, entries) {
+    const { a, b, usable } = comparePair(kit, entries);
+    if (usable.length < 2) return `<div class="glass-card empty-state">A comparison needs two finished results. There ${usable.length === 1 ? "is one" : "are none"} so far.</div>`;
+    // One was picked and nothing fits it: the other side is free to choose.
+    const one = a || usable.find((entry) => entry.id !== b?.id);
+    const two = b || usable.find((entry) => entry.id !== one.id);
+    const verdict = compareVerdict(one, two);
+    const picker = `<div class="glass-card cmp-picker">${compareSelect(kit, "a", usable, one, two)}
+        <button class="btn btn-sm" type="button" id="compareSwap" title="Swap A and B">Swap</button>${compareSelect(kit, "b", usable, two, one)}</div>`;
+    const banner = `<div class="glass-card cmp-verdict ${verdict.cls}" role="status"><strong>${esc(verdict.title)}</strong>
+        ${verdict.notes.length ? `<ul>${verdict.notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>` : `<span>${esc(one.groupTitle)}</span>`}
+        ${verdict.unchecked ? `<span class="cmp-unchecked">The load of other programs was not recorded for ${verdict.unchecked}.</span>` : ""}</div>`;
+    if (!verdict.fair) return `${picker}${banner}`;
+    const tile = (label, valueA, valueB, format, lowerIsBetter) => `<div class="cmp-tile"><div class="k">${esc(label)}</div>
+        <div class="cmp-values"><span class="cmp-letter cmp-a">A</span><span class="mono">${format(valueA)}</span><span class="cmp-letter cmp-b">B</span><span class="mono">${format(valueB)}</span></div>
+        ${deltaHtml(valueA, valueB, lowerIsBetter)}</div>`;
+    // Only what both flights recorded: those of older versions do not have these.
+    const gb = (mb) => (mb === null ? "-" : `${(mb / 1024).toFixed(1)} GB`);
+    const extra = [["0.1% low FPS", "low01", oneDecimal, false], ["Time in stutters (%, lower is better)", "stutter", (value) => value.toFixed(2), true], ["Most RAM (lower is better)", "ram", gb, true], ["Most video memory (lower is better)", "vram", gb, true]]
+      .filter(([, key]) => Number.isFinite(one.more?.[key]) && Number.isFinite(two.more?.[key]))
+      .map(([label, key, format, lower]) => tile(label, one.more[key], two.more[key], format, lower)).join("");
+    const partsB = new Map(two.parts.map((part) => [part.key, part]));
+    const shared = one.parts.filter((part) => partsB.has(part.key)).map((part) => [part, partsB.get(part.key)]);
+    const top = Math.max(1, ...shared.flatMap(([x, y]) => [x.avg || 0, y.avg || 0]));
+    const bar = (value, side) => `<div class="cmp-bar"><span class="fps-track"><i class="cmp-fill-${side}" style="width:${value === null ? 0 : Math.max(1, (value / top) * 100).toFixed(1)}%"></i></span><span class="mono">${oneDecimal(value)}</span></div>`;
+    const rows = shared.map(([x, y]) => `<tr><td>${esc(x.label)}${x.busy || y.busy ? `<div class="rank-sub cmp-busy">PC was busy (${[x.busy ? "A" : "", y.busy ? "B" : ""].filter(Boolean).join(", ")})</div>` : ""}</td>
+        <td class="cmp-bars">${bar(x.avg, "a")}${bar(y.avg, "b")}</td><td class="num">${deltaHtml(x.avg, y.avg)}</td>
+        <td class="num mono">${oneDecimal(x.low1)}<br>${oneDecimal(y.low1)}</td><td class="num">${deltaHtml(x.low1, y.low1)}</td></tr>`).join("");
+    const table = shared.length ? `<div class="glass-card"><h2 class="card-title">${kit === "freecam" ? "By zone" : "By pass"}</h2>
+        <div class="table-wrap"><table class="cmp-table"><thead><tr><th>${kit === "freecam" ? "Zone" : "Pass"}</th><th>Average FPS</th><th class="num">B vs A</th><th class="num">1% low</th><th class="num">B vs A</th></tr></thead><tbody>${rows}</tbody></table></div></div>` : "";
+    return `${picker}${banner}
+      <div class="glass-card"><p class="cmp-sentence">${esc(compareSentence(one, two))}</p>
+        <div class="cmp-tiles">${tile("Average FPS", one.avg, two.avg, oneDecimal)}${tile("1% low FPS", one.low1, two.low1, oneDecimal)}${tile("P99 frame time (ms, lower is better)", one.p99, two.p99, oneDecimal, true)}${extra}</div></div>
+      ${kit === "freecam" && one.dir && two.dir ? `<div class="glass-card frames-card">${framesSlot(one.dir, two.dir)}</div>` : ""}
+      ${kit === "freecam" ? settingsDiffHtml(one, two) : ""}${table}`;
+  }
+
+  const flightFrames = new Map(); // folder of a flight -> the answer with its frames; the last few that were looked at
+  let framesView = null; // the frame graph on the page: { key, element, graph }
+
+  /** Where the frame graph of one flight goes, or of two that may be compared. */
+  function framesSlot(dirA, dirB = "") {
+    return `<div data-frames-a="${esc(dirA)}" data-frames-b="${esc(dirB)}"></div>`;
+  }
+
+  /** Puts the frame graph into its slot. The same graph goes back in after each render, so its zoom and position stay. */
+  function mountFrames(root) {
+    const slot = $("[data-frames-a]", root);
+    const dirs = slot ? [slot.dataset.framesA, slot.dataset.framesB].filter(Boolean) : [];
+    const key = dirs.join("\n");
+    if (framesView && framesView.key !== key) { framesView.graph?.destroy(); framesView = null; }
+    if (!slot) return;
+    if (!framesView) {
+      framesView = { key, element: document.createElement("section"), graph: null };
+      framesView.element.className = "frames-panel";
+      framesView.element.innerHTML = `<h2 class="card-title">Frame times</h2><p class="hint">Reading the frames...</p>`;
+      fillFrames(framesView, dirs);
+    }
+    slot.replaceWith(framesView.element);
+    framesView.graph?.refresh();
+  }
+
+  async function readFrames(dir) {
+    if (flightFrames.has(dir)) return flightFrames.get(dir);
+    let answer;
+    try {
+      answer = await api().flight_frames(dir);
+    } catch (err) {
+      answer = { ok: false, message: String(err) };
+    }
+    if (!answer?.ok) return answer || { ok: false, message: "No answer." };
+    flightFrames.set(dir, answer);
+    if (flightFrames.size > 6) flightFrames.delete(flightFrames.keys().next().value);
+    return answer;
+  }
+
+  async function fillFrames(view, dirs) {
+    const answers = await Promise.all(dirs.map(readFrames));
+    if (framesView !== view) return; // another flight was opened in the meantime
+    const paired = dirs.length > 1;
+    const title = `<h2 class="card-title">Frame times</h2>`;
+    const failed = answers.map((answer, run) => (answer.ok ? "" : `${paired ? `${"AB"[run]}: ` : ""}${answer.message}`)).filter(Boolean);
+    if (failed.length) {
+      view.element.innerHTML = `${title}<p class="hint">${esc(failed.join(" "))}</p>`;
+      return;
+    }
+    const flights = dirs.map((dir) => (freecam?.history || []).find((flight) => flight.dir === dir) || {});
+    const passOf = (run, index) => (flights[run].measured?.passes || []).find((pass) => pass.index === index) || { index };
+    // Two flights share a zone when its number and its name are the same, as in the table below.
+    const zones = answers[0].zones.map((zone) => ({ label: zoneLabel(passOf(0, zone.index)), runs: answers.map((answer, run) =>
+      answer.zones.find((other) => other.index === zone.index && passOf(run, other.index).name === passOf(0, zone.index).name)) })).filter((zone) => zone.runs.every(Boolean));
+    if (!zones.length) {
+      view.element.innerHTML = `${title}<p class="hint">The two flights have no zone in common.</p>`;
+      return;
+    }
+    const missing = paired && answers.some((answer) => answer.zones.length !== zones.length);
+    const names = flights.map((flight, run) => flight.build || flight.slug || `Flight ${"AB"[run]}`);
+    view.element.innerHTML = `${title}<p class="card-sub">${paired ? "Both flights along the same track. Each zone is as wide for A as for B, so the same place is above the same point." : "Every frame of the measured flight, zone by zone."}
+        Lower is better.${missing ? " Only zones that both flights recorded are shown." : ""}</p><div data-frames-graph></div>${limitedHtml(zones, answers[0].gpu_limited_from_pct)}`;
+    view.graph = new window.MeridianFrames.FrameGraph({ runs: names.map((name, run) => ({ letter: "AB"[run], name })), zones });
+    $("[data-frames-graph]", view.element).replaceWith(view.graph.element);
+    view.graph.refresh();
+  }
+
+  /** What set the frame rate in each zone, as shares of its time. */
+  function limitedHtml(zones, fromPercent) {
+    const title = `<div class="sub-heading limit-title">What limited the frame rate</div>`;
+    const all = zones.flatMap((zone) => zone.runs.map((run) => run.limited));
+    if (!all.some(Boolean)) return `${title}<p class="hint">GPU timing unavailable: ${zones[0].runs.length > 1 ? "these flights" : "this flight"} did not record how long the GPU worked on each frame.</p>`;
+    const kinds = [["gpu", "GPU"], ["cap", "Cap"], ["cpu", "CPU"]];
+    const capped = all.some((limited) => limited?.cap_pct > 0);
+    const bar = (run, side, paired) => {
+      const letter = paired ? `<span class="cmp-letter cmp-${side}">${side.toUpperCase()}</span>` : "";
+      if (!run.limited) return `<div class="limit-row">${letter}<span class="limit-none">GPU timing unavailable</span></div>`;
+      const shares = kinds.filter(([kind]) => kind !== "cap" || run.limited.cap_pct > 0).map(([kind, name]) => ({ kind, name, percent: run.limited[`${kind}_pct`] }));
+      const note = run.limited.unmeasured ? ` title="${esc(`${run.limited.unmeasured} frames without GPU time are left out.`)}"` : "";
+      return `<div class="limit-row"${note}>${letter}<span class="limit-bar" aria-hidden="true">${shares.map(({ kind, percent }) => `<i class="limit-${kind}" style="width:${percent}%"></i>`).join("")}</span>
+        <span class="limit-values mono">${shares.map(({ name, percent }) => `<span>${name} ${percent.toFixed(1)}%</span>`).join("")}</span></div>`;
+    };
+    return `${title}<div class="limit-key"><span><i class="limit-gpu"></i>GPU-limited</span>${capped ? `<span><i class="limit-cap"></i>Frame rate cap</span>` : ""}<span><i class="limit-cpu"></i>CPU-limited</span></div>
+      <div class="limit-zones">${zones.map((zone) => `<div class="limit-name">${esc(zone.label)}</div><div>${zone.runs.map((run, at) => bar(run, "ab"[at], zone.runs.length > 1)).join("")}</div>`).join("")}</div>
+      <p class="hint">Share of each zone's time. GPU-limited: the GPU was busy for at least ${fromPercent}% of the time around a frame. CPU-limited: it waited for the game, the driver or the processor.${capped ? " Frame rate cap: neither was slow, the flight's cap held the frame rate." : ""} For information only, it changes no score.</p>`;
   }
 
   function flightRowId(flight) {
@@ -1922,20 +2316,20 @@
     const report = flight.measured || flight.warmup || {};
     const name = flight.build || flight.slug || "Flight";
     const version = [flight.version, flight.ref].filter(Boolean).join(" ") || (flight.slug && flight.slug !== name ? flight.slug : "");
-    const sub = [version, flightTrack(flight)].filter(Boolean).join(DOT);
+    const sub = [version, flight.console_label || flight.console, flight.fps_cap && flight.fps_cap !== 240 ? `cap ${flight.fps_cap}` : ""].filter(Boolean).join(DOT);
     const dateShort = flightDateShort(flight.started_utc);
     const fullDate = flightDate(flight.started_utc);
     const badge = flightStatusPill(flight);
     const title = [name, version, flight.console_label || flight.console, `cap ${flight.fps_cap}`, flightTrack(flight), fullDate].filter(Boolean).join(DOT);
     return `<div class="run-row ${open ? "open" : ""}" role="listitem">
-      <button class="run-row-head" type="button" data-run-toggle="${esc(id)}" aria-expanded="${open}" aria-controls="${detailId}" title="${esc(title)}">
-        <span class="run-cell run-cell-build"><span class="run-cell-name"><strong>${esc(name)}</strong></span>${sub ? `<span class="run-cell-sub mono">${esc(sub)}</span>` : ""}</span>
+      <div class="run-row-line"><button class="run-row-head" type="button" data-run-toggle="${esc(id)}" aria-expanded="${open}" aria-controls="${detailId}" title="${esc(title)}">
+        <span class="run-cell run-cell-build"><span class="run-cell-name"><strong>${esc(name)}</strong>${comparePill(id)}</span>${sub ? `<span class="run-cell-sub mono">${esc(sub)}</span>` : ""}</span>
         <span class="run-cell run-cell-date mono" title="${esc(fullDate)}">${esc(dateShort || "-")}</span>
         <span class="run-cell run-cell-status">${badge}</span>
         <span class="run-cell run-cell-num mono"><span class="run-cell-k">Avg FPS</span>${esc(fpsText(report.fps))}</span>
         <span class="run-cell run-cell-num mono"><span class="run-cell-k">1% Low</span>${esc(fpsText(report.low_1pct_fps))}</span>
         <span class="run-cell run-cell-chev" aria-hidden="true">&#9662;</span>
-      </button>
+      </button>${comparePickButton(flightEntry(flight))}</div>
       ${open ? `<div class="run-row-detail" id="${detailId}" role="region" aria-label="${esc(`Expanded details for ${name}`)}">
         ${renderFlight(flight)}
       </div>` : ""}
@@ -1943,11 +2337,33 @@
   }
 
   function renderFreecamResults(history) {
+    if (resultsMode === "gates") return renderGates("freecam", history.map(flightGates), []);
     if (!history.length) {
       return `<div class="glass-card empty-state">No freecam flights yet. Pick a build and run it with Freecam.</div>`;
     }
-    return `<div class="glass-card results-list-card" role="list">${history.map((flight, index) => renderFlightRow(flight, index)).join("")}</div>`;
+    if (resultsMode === "compare") return renderCompare("freecam", history.map(flightEntry));
+    if (resultsMode === "ranking") return renderFreecamCompare(history) || `<div class="glass-card empty-state">No complete flights to rank yet.</div>`;
+    const finished = (flight) => Number.isFinite(flight.measured?.fps) && !flight.cancelled && (flight.complete || flight.measured.contaminated === true);
+    const id = selectedRunId;
+    const shown = history.map((flight, index) => ({ flight, index })).filter(({ flight }) => (resultsFilter.failed || finished(flight) || flightRowId(flight) === id)
+      && matchesFilter([flight.build, flight.slug, flight.version, flightTrack(flight)], flight.console_label || flight.console));
+    // One block per track. The newest track is open, the older ones are closed.
+    const groups = new Map();
+    for (const row of shown) {
+      const key = row.flight.track_group?.key || "";
+      if (!groups.has(key)) groups.set(key, { label: flightTrack(row.flight), rows: [] });
+      groups.get(key).rows.push(row);
+    }
+    const blocks = [...groups.entries()].map(([key, group], at) => {
+      const open = openTracks.has(key) ? openTracks.get(key) : at === 0 || Boolean(resultsFilter.text) || group.rows.some(({ flight }) => flightRowId(flight) === id);
+      return `<details class="glass-card results-list-card results-track" data-track="${esc(key)}" ${open ? "open" : ""}>
+        <summary>${esc(group.label || "Unknown track")} <span class="tab-count">${group.rows.length}</span></summary>
+        <div role="list">${group.rows.map(({ flight, index }) => renderFlightRow(flight, index)).join("")}</div></details>`;
+    }).join("");
+    return `${renderResultsFilter(history.map((flight) => flight.console_label || flight.console), history.filter((flight) => !finished(flight)).length)}${blocks || NOTHING_SHOWN}`;
   }
+
+  const openTracks = new Map(); // tracks that a person opened or closed
 
   function renderResults() {
     const data = state.results || {};
@@ -1960,17 +2376,18 @@
       lastKitKeyForTab = kitKey;
     }
     const freeActive = resultsTab === "freecam";
-    const freeCount = history.length;
-    const saveCount = runs.length + failed.length;
     const tabButton = (key, label, count, active, id) =>
       `<button class="tab-btn ${active ? "active" : ""}" type="button" role="tab" id="${id}" aria-selected="${active}" aria-controls="resultsPanel" tabindex="${active ? "0" : "-1"}" data-results-tab="${key}">${esc(label)} <span class="tab-count">${count}</span></button>`;
-    const tabs = `<div class="results-tabs results-mode-tabs" role="tablist" aria-label="Results kit">
-        ${tabButton("freecam", KIT_FREECAM_LABEL, freeCount, freeActive, "resultsTabFreecam")}
-        ${tabButton("savegame", KIT_ACTIVITY_LABEL, saveCount, !freeActive, "resultsTabSavegame")}
-      </div>`;
+    const modeButton = (key, label) => `<button class="tab-btn ${resultsMode === key ? "active" : ""}" type="button" aria-pressed="${resultsMode === key}" data-results-mode="${key}">${label}</button>`;
     const panel = freeActive ? renderFreecamResults(history) : renderSavegameResults(runs, failed, data);
     return `<div class="view results-view">
-      ${tabs}
+      <div class="results-head">
+        <div class="results-tabs results-mode-tabs" role="tablist" aria-label="Results kit">
+          ${tabButton("freecam", KIT_FREECAM_LABEL, history.length, freeActive, "resultsTabFreecam")}
+          ${tabButton("savegame", KIT_ACTIVITY_LABEL, runs.length + failed.length, !freeActive, "resultsTabSavegame")}
+        </div>
+        <div class="results-tabs results-mode-tabs" role="group" aria-label="View">${modeButton("runs", "Runs")}${modeButton("compare", "Compare A/B")}${modeButton("ranking", "Ranking")}${modeButton("gates", "Gates")}</div>
+      </div>
       <div class="results-panel" id="resultsPanel" role="tabpanel" aria-labelledby="${freeActive ? "resultsTabFreecam" : "resultsTabSavegame"}">
         ${panel}
       </div>
@@ -2056,6 +2473,27 @@
       </div>`;
   }
 
+  function wireCompare(root) {
+    const kit = resultsTab === "freecam" ? "freecam" : "savegame";
+    $$("[data-compare-pick]", root).forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.comparePick;
+        const picks = comparePicks[kit];
+        if (picks.a === id) comparePicks[kit] = { a: picks.b, b: null };
+        else if (picks.b === id) picks.b = null;
+        else if (!picks.a) picks.a = id;
+        else { picks.b = id; resultsMode = "compare"; root.scrollTop = 0; }
+        rerenderResults((el) => $$("[data-compare-pick]", el).find((item) => item.dataset.comparePick === id));
+      };
+    });
+    const shown = () => ({ a: $("#compare-a", root)?.value || null, b: $("#compare-b", root)?.value || null });
+    $$("[data-compare-side]", root).forEach((select) => {
+      select.onchange = () => { comparePicks[kit] = shown(); rerenderResults(`#${select.id}`); };
+    });
+    const swap = $("#compareSwap", root);
+    if (swap) swap.onclick = () => { const { a, b } = shown(); comparePicks[kit] = { a: b, b: a }; rerenderResults("#compareSwap"); };
+  }
+
   function wireResults() {
     const root = $("#viewRoot");
     $$("[role=tab][data-results-tab]", root).forEach((tab, index, tabs) => {
@@ -2074,8 +2512,25 @@
     $$("[data-run-toggle]", root).forEach((btn) => {
       btn.onclick = () => toggleRunRow(btn.dataset.runToggle);
     });
-    const details = $("#resultsDetails", root);
-    if (details) details.ontoggle = () => { rankDetailsOpen = details.open; };
+    $$("[data-results-mode]", root).forEach((btn) => {
+      btn.onclick = () => { resultsMode = btn.dataset.resultsMode; if (resultsMode === "gates") chooseOpenRun(); root.scrollTop = 0; rerenderResults(`[data-results-mode="${resultsMode}"]`); };
+    });
+    $$("[data-track] > summary", root).forEach((summary) => {
+      summary.addEventListener("click", () => { const track = summary.parentElement; openTracks.set(track.dataset.track, !track.open); });
+    });
+    const search = $("#resultsSearch", root);
+    if (search) search.oninput = () => {
+      resultsFilter.text = search.value;
+      const at = search.selectionStart;
+      rerenderResults("#resultsSearch");
+      $("#resultsSearch")?.setSelectionRange(at, at);
+    };
+    const consoleFilter = $("#resultsConsole", root);
+    if (consoleFilter) consoleFilter.onchange = () => { resultsFilter.console = consoleFilter.value; rerenderResults("#resultsConsole"); };
+    const failedFilter = $("#resultsFailed", root);
+    if (failedFilter) failedFilter.onchange = () => { resultsFilter.failed = failedFilter.checked; rerenderResults("#resultsFailed"); };
+    wireCompare(root);
+    wireGates(root);
     $$("[data-result-tab]", root).forEach((btn) => {
       btn.onclick = () => {
         selectedPass = btn.dataset.resultTab;
@@ -2092,12 +2547,7 @@
       };
     });
     const jump = $("#jumpToRanking");
-    if (jump) jump.onclick = () => {
-      const det = $("#resultsDetails");
-      if (det) det.open = true;
-      rankDetailsOpen = true;
-      $("#rankingCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
+    if (jump) jump.onclick = () => { resultsMode = "ranking"; root.scrollTop = 0; rerenderResults(); };
     $$("[data-rank-sort]", root).forEach((btn) => {
       btn.onclick = () => {
         const key = btn.dataset.rankSort;
@@ -2128,6 +2578,7 @@
       };
     });
     wireFlightFolders(root);
+    mountFrames(root);
   }
 
   // ------------------------------------------------------------------ freecam
@@ -2140,6 +2591,7 @@
   const freecamMemory = (consoles) => consoles === "series-s"
     ? "Recommended for Series S: a graphics card with 12 GB of video memory. With 8 GB the game can stutter or crash. Also have 32 GB of RAM and close other programs."
     : "Recommended for Series X: a graphics card with 16 GB of video memory. With 12 GB or less the game can stutter or crash. Also have 32 GB of RAM and close other programs.";
+  const FREECAM_REPEATS = [{ value: "1", label: "1" }, { value: "3", label: "3 (shows the spread, warm-up only once)" }, { value: "5", label: "5 (shows the spread, warm-up only once)" }];
   const FREECAM_CAPS = [{ value: "240", label: "240 (default)" }, { value: "60", label: "60" }];
 
   const fpsText = (value) => (Number.isFinite(value) ? value.toFixed(1) : "-");
@@ -2191,34 +2643,89 @@
     if (current === "freecam" || current === "results" || current === "benchmarks") renderView();
   }
 
+  /** Points of a flight for how close it stayed to the console, and in the tooltip what was taken off. */
+  function fidelityPill(fidelity) {
+    if (!Number.isFinite(fidelity?.score)) return "";
+    const lines = [...(fidelity.points || []).map((point) => `${point.points} ${point.what}`), ...(fidelity.notChecked || []).map((item) => `Not checked: ${item.what}`)];
+    return pill(`Fidelity: ${fidelity.score} of ${fidelity.start}`, fidelity.score < fidelity.start ? "hold" : "pass", lines.join("; ") || "Nothing was taken off.");
+  }
+
   function renderFreecamCompare(history) {
     // The newest full flight of each build, per track or route, console, frame rate cap and kit rules (and VIrage version up to v0.3): only those are comparable.
     const groups = new Map();
     for (const flight of history) {
       const fps = flight.measured?.fps;
       if (!flight.comparable || !Number.isFinite(fps)) continue;
-      // The VIrage of Meridian v0.2.0-rc1 had two profiles and wrote down which one flew.
-      const early = flight.virage_profile ? `, ${flight.virage_profile} profile of v0.2.0-rc1` : "";
-      const flownBy = flight.backend ? flightTrack(flight) : `${flightTrack(flight)}, VIrage ${flight.virage_version || flight.tool?.version || "unknown"}${early}`;
-      const title = `${flight.console_label}, cap ${flight.fps_cap}, ${flownBy}, ${flight.rules ? `rules ${flight.rules}` : "rules before 23 Dec 2026"}`;
-      // The key of the track is its SHA-256: a name alone never puts two flights together.
-      const key = `${flight.track_group.key}, ${title}`;
+      const { key, title } = flightGroup(flight);
       if (!groups.has(key)) groups.set(key, { title, flights: new Map() });
-      if (!groups.get(key).flights.has(flight.slug)) groups.get(key).flights.set(flight.slug, flight);
+      const flights = groups.get(key).flights;
+      // A flight on a quiet PC goes before a newer one beside a busy program.
+      const known = flights.get(flight.slug);
+      if (!known || (known.background?.busy && !flight.background?.busy)) flights.set(flight.slug, flight);
     }
-    const blocks = [...groups.values()].sort((a, b) => a.title.localeCompare(b.title)).map(({ title, flights }) => {
+    const blocks = [...groups.values()].map(({ title, flights }) => {
       const rows = [...flights.values()].sort((a, b) => b.measured.fps - a.measured.fps);
       const scale = Math.max(60, rows[0].measured.fps);
-      return `<div class="sub-heading">${esc(title)}</div>${rows.map((f) => fpsBar(f.build || f.slug, f.measured.fps, scale)).join("")}`;
-    }).join("");
-    return blocks ? `<div class="glass-card"><h2 class="card-title">Comparison</h2>
-      <p class="card-sub">Newest complete flight of each build, fastest first. Flights along different tracks or routes are never compared.</p>${blocks}</div>` : "";
+      return { title, html: rows.map((f) => fpsBar(`${f.build || f.slug}${Number.isFinite(f.fidelity?.score) ? ` (fidelity ${f.fidelity.score})` : ""}${f.background?.busy ? " (PC was busy)" : ""}`, f.measured.fps, scale)).join("") };
+    });
+    if (!blocks.length) return "";
+    const older = blocks.slice(1);
+    return `<div class="glass-card"><h2 class="card-title">Fastest builds</h2>
+      <p class="card-sub">Newest complete flight of each build, fastest first. A failed check does not leave a build out: it takes fidelity points off. Flights along different tracks or routes are never compared.</p>
+      <div class="sub-heading">${esc(blocks[0].title)}</div>${blocks[0].html}
+      ${older.length ? `<details class="flight-findings"><summary>Older tracks and settings: ${older.length}</summary>${older.map((block) => `<div class="sub-heading">${esc(block.title)}</div>${block.html}`).join("")}</details>` : ""}</div>`;
+  }
+
+  /** What has to be the same before two flights may be compared, as a key and in words. */
+  function flightGroup(flight) {
+    // The VIrage of Meridian v0.2.0-rc1 had two profiles and wrote down which one flew.
+    const early = flight.virage_profile ? `, ${flight.virage_profile} profile of v0.2.0-rc1` : "";
+    const flownBy = flight.backend ? flightTrack(flight) : `${flightTrack(flight)}, VIrage ${flight.virage_version || flight.tool?.version || "unknown"}${early}`;
+    const title = `${flight.console_label}, cap ${flight.fps_cap}, ${flownBy}, ${flight.rules ? `rules ${flight.rules}` : "rules before 23 Dec 2026"}`;
+    // The key of the track is its SHA-256: a name alone never puts two flights together.
+    const key = `${flight.track_group.key}, ${title}`;
+    return { key, title };
   }
 
   /** "abismo-key-road" of zone 1 becomes "1. Abismo Key Road", "fast-drive/150kmh-day-night" "6. Fast Drive 150kmh Day Night". */
   function zoneLabel(pass) {
     const name = String(pass.name || "").replace(/[-_/]+/g, " ").trim().replace(/(^| )[a-z]/g, (c) => c.toUpperCase());
     return name ? `${pass.index}. ${name}` : `Zone ${pass.index}`;
+  }
+
+  /** How smooth the flight was and what memory it took. Flights of older versions did not record it. */
+  function qualityHtml(quality, passes) {
+    if (!quality) return "";
+    const zone = (index) => zoneLabel(passes.find((pass) => pass.index === index) || { index });
+    const gb = (mb) => (Number.isFinite(mb) ? `${(mb / 1024).toFixed(1)} GB` : "-");
+    const lines = [["0.1% low", `${oneDecimal(quality.low_01pct_fps)} FPS`], ["P99.9", msText(quality.p999_ms)], ["Time in stutters", `${Number(quality.stutter_pct).toFixed(2)}% (frames that took more than twice as long as those around them)`],
+      ["Frames over 50 / 100 / 250 ms", `${quality.over50} / ${quality.over100} / ${quality.over250}`],
+      ["Slowest frames", (quality.slowest || []).map((slow) => `${oneDecimal(slow.ms)} ms at ${oneDecimal(slow.second)} s of ${zone(slow.zone)}`).join(", ")],
+      ["Most memory", `RAM ${gb(quality.ram_peak_mb)}, video memory ${gb(quality.vram_peak_mb)} of ${gb(quality.vram_total_mb)} (all programs)`],
+      ["Frames", quality.engine ? `${quality.engine.shown} shown, ${quality.engine.made} made by the engine` : "The engine's counter was not recorded"]];
+    return `<details class="flight-findings"><summary>Smoothness and memory</summary>${lines.map(([key, value]) => `<div class="kv"><span class="k">${esc(key)}</span><span class="v">${esc(value)}</span></div>`).join("")}</details>`;
+  }
+
+  /** What the PC was tuned to, under the names of a kit run's system specification. */
+  function flightTuning(flight) {
+    const pc = flight.hardware || {};
+    const watts = (value) => (Number.isFinite(value) ? `${Math.round(value)} W` : "");
+    const limit = pc.gpu_power_enforced_w ?? pc.gpu_power_limit_w;
+    const rows = { "Memory Speed": pc.ram_speed_mts ? `${pc.ram_speed_mts} MT/s` : "", "Memory Modules": pc.ram_modules || "", "Memory Timings (typed by the user)": pc.memory_timings || "",
+      "GPU Power Limit": Number.isFinite(limit) ? `${watts(limit)}${Number.isFinite(pc.gpu_power_default_w) ? ` (default ${Math.round(pc.gpu_power_default_w)}${Number.isFinite(pc.gpu_power_max_w) ? `, max ${Math.round(pc.gpu_power_max_w)}` : ""})` : ""}` : "" };
+    return Object.fromEntries(Object.entries(rows).filter(([, value]) => value));
+  }
+
+  function tuningHtml(flight) {
+    const card = flight.quality?.graphics_card;
+    const rows = flightTuning(flight);
+    if (card) {
+      if (card.core_mhz) rows["GPU clock in the flight"] = `${card.core_mhz} MHz on average, ${card.core_peak_mhz} MHz at most`;
+      if (card.memory_mhz) rows["GPU memory clock"] = `${card.memory_mhz} MHz`;
+      if (card.power_w) rows["GPU power in the flight"] = `${card.power_w} W on average, ${card.power_peak_w} W at most`;
+      if (card.temp_peak_c) rows["GPU temperature"] = `${card.temp_peak_c} \u00b0C at most`;
+    }
+    return Object.keys(rows).length ? `<details class="flight-findings"><summary>PC tuning</summary>${kvRows(rows)}</details>` : "";
   }
 
   function renderFlight(flight) {
@@ -2234,8 +2741,12 @@
     const parity = check.parity ? pill(`Console settings: ${check.parity.status}`, badgeClass(check.parity.status), check.parity.detail || "") : "";
     const heapMb = flight.nvidia_heap?.active_mb;
     const heap = heapMb ? pill(`Shader heap: ${heapMb} MB`, flight.nvidia_heap.state === "active" ? "pass" : "hold", flight.nvidia_heap.text) : "";
+    const beside = flight.background;
+    const load = beside ? pill(`Other programs: CPU ${oneDecimal(beside.cpu_avg_pct)}%, GPU ${oneDecimal(beside.gpu_avg_pct)}%`, beside.busy ? "hold" : "pass",
+      `Average during the zones. Peaks: CPU ${oneDecimal(beside.cpu_peak_pct)}%, GPU ${oneDecimal(beside.gpu_peak_pct)}%. A zone is marked when they stay at ${beside.limits?.cpu_pct}% or more for ${beside.limits?.seconds} s.`) : "";
     const closest = (Array.isArray(flight.closest_values) ? flight.closest_values : []).map((c) =>
-      pill(`Closest available: ${c.key} ${c.used}`, "hold", `The console uses ${c.want}. This build does not offer it, so the flight used the closest value it has. It is not comparable.`)).join("");
+      pill(`Closest available: ${c.key} ${c.used}`, "hold", `The console uses ${c.want}. This build does not offer it, so the flight used the closest value it has.${flight.comparable ? " It costs fidelity points." : " It is not comparable."}`)).join("");
+    const fidelity = fidelityPill(flight.fidelity);
     const findings = Array.isArray(check.findings) ? check.findings : [];
     const disturbed = passes.filter((p) => p.disturbances?.length).map((p) => `${zoneLabel(p)}: ${p.disturbances.join(", ")}.`);
     // The Reason box says it already when the outcome has a reason.
@@ -2262,7 +2773,11 @@
         </div>
         <div class="fps-bars">${passes.map((p) => fpsBar(zoneLabel(p), p.fps, scale, p.status)).join("") || `<div class="empty-state">No zone was recorded.</div>`}</div>
       </div>
-      ${gatePills || parity || closest || heap ? `<div class="badge-row">${gatePills}${parity}${closest}${heap}</div>` : ""}
+      ${measured && flight.dir ? framesSlot(flight.dir) : ""}
+      ${fidelity || gatePills || parity || closest || heap || load ? `<div class="badge-row">${fidelity}${gatePills}${parity}${closest}${heap}${load}</div>` : ""}
+      ${seriesHtml(flight)}
+      ${measured ? qualityHtml(flight.quality, passes) : ""}
+      ${tuningHtml(flight)}
       ${disturbed.length ? `<details class="flight-findings"><summary>Disturbed zones: ${disturbed.length}</summary>
         ${disturbed.map((line) => `<div class="hint">${esc(line)}</div>`).join("")}</details>` : ""}
       ${findings.length ? `<details class="flight-findings"><summary>Log check: ${findings.length} ${findings.length === 1 ? "note" : "notes"}</summary>
@@ -2364,6 +2879,9 @@
           <label class="field-label" for="freecamCap">Frame rate cap</label>
           ${selectHtml("freecamCap", FREECAM_CAPS, freecamForm.cap)}
           <span></span><label class="freecam-check"><input type="checkbox" id="freecamSkip" ${freecamForm.skipWarmup ? "checked" : ""} /> Skip the warm-up flight (only if this build already flew: shader stutter lowers the result)</label>
+          <label class="field-label" for="freecamRepeats">Flights in a row</label>
+          ${selectHtml("freecamRepeats", FREECAM_REPEATS, freecamForm.repeats)}
+          <span></span><label class="freecam-check"><input type="checkbox" id="freecamIdle" ${freecamForm.waitIdle ? "checked" : ""} /> Wait until other programs are quiet before each flight (10 minutes at most)</label>
         </div>
         <div class="freecam-actions">
           <button class="btn btn-primary" id="freecamStart" ${ready ? "" : "disabled"}>Start Flight</button>
@@ -2428,6 +2946,8 @@
     on("#freecamConsole", "onchange", (el) => { freecamForm.consoles = el.value; $("#freecamMemory").textContent = freecamMemory(el.value); });
     on("#freecamCap", "onchange", (el) => { freecamForm.cap = el.value; });
     on("#freecamSkip", "onchange", (el) => { freecamForm.skipWarmup = el.checked; });
+    on("#freecamRepeats", "onchange", (el) => { freecamForm.repeats = el.value; });
+    on("#freecamIdle", "onchange", (el) => { freecamForm.waitIdle = el.checked; });
     on("#freecamStart", "onclick", async () => {
       setFreecamRunning(true);
       showFreecamNotice("");
@@ -2464,82 +2984,119 @@
     });
   }
 
-  function renderGates() {
-    const data = state.results || {};
-    const liveGate = state.latestGateReceipt || null;
-    const liveGates = liveGate && liveGate.gates ? liveGate.gates : null;
-    const usingLive = Boolean(liveGates && Object.keys(liveGates).length);
-    const receipt = usingLive ? { gates: liveGates } : (data.gateReceipt || {});
-    const gates = receipt.gates || {};
-    const held = usingLive ? liveGate.consoleValuesHeld : data.consoleValuesHeld;
-    const verdict = usingLive ? (liveGate.overall || "") : (data.gateOverall || "");
-    // The backend settles this already. A PASS never stands next to console values that did not hold.
-    const overall = held === false && badgeClass(verdict) === "pass" ? "HOLD" : verdict;
-    const runStatus = usingLive ? (liveGate.runStatus || "") : "";
-    const gateLabel = usingLive ? (liveGate.label || "No benchmark results yet") : (data.latestLabel || "No benchmark results yet");
+  // ------------------------------------------------- results: gates of one run
+  /** A flight in the words of the gates view. */
+  function flightGates(flight) {
+    const check = flight.check || {};
+    const version = [flight.version, flight.ref].filter(Boolean).join(" ");
+    return {
+      id: flightRowId(flight), build: flight.slug || flight.build || "", name: [flight.build || flight.slug || "Flight", version].filter(Boolean).join(" "),
+      time: Date.parse(flight.started_utc || "") || 0, label: [flightDateShort(flight.started_utc), flight.console_label || flight.console, flightTrack(flight)].filter(Boolean).join(DOT),
+      overall: check.overall || "", gates: { ...(check.parity ? { Parity: check.parity } : {}), ...(check.gates || {}) }, settings: check.parity?.status || "",
+      findings: Array.isArray(check.findings) ? check.findings : [], status: flightStatusPill(flight), reason: outcomeReasonHtml(flight),
+      folder: flight.dir ? `<button class="btn btn-sm" data-flight-dir="${esc(flight.dir)}">Open Folder</button>` : "",
+    };
+  }
+
+  function kitGates(run) {
+    const receipt = run.gateReceipt || {};
+    const held = run.consoleValuesHeld;
+    const build = run.build || run.label || "Run";
+    return {
+      id: run.id, build, name: build, time: runTime(run) ?? 0, label: [runDateText(run), runRefText(run), run.profile, isLinuxRun(run) ? "Linux" : ""].filter(Boolean).join(DOT),
+      // The backend settles this already. A PASS never stands next to console values that did not hold.
+      overall: held === false && badgeClass(run.gateOverall) === "pass" ? "HOLD" : run.gateOverall || "", gates: receipt.gates || {},
+      settings: held === true ? "PASS" : held === false ? "FAIL" : "", findings: [], status: runStatusPill(run), reason: outcomeReasonHtml(run),
+      folder: `<button class="btn btn-sm" data-run-folder="${esc(run.id)}" ${zipButtonAttrs(run, "Show in folder")}>Show ZIP</button>`, made: receipt.generatedUtc || "",
+    };
+  }
+
+  /** The newest receipt in the kit's own folder, when it belongs to none of the listed runs: a stopped run leaves no ZIP. */
+  function looseReceipt(entries) {
+    const live = state.latestGateReceipt;
+    if (!live || !Object.keys(live.gates || {}).length || entries.some((entry) => entry.made && entry.made === live.generatedUtc)) return [];
+    return [kitGates({ id: "receipt", build: live.label || "Newest receipt", date: live.generatedUtc, gateReceipt: live, gateOverall: live.overall, consoleValuesHeld: live.consoleValuesHeld, status: live.runStatus || "Recorded" })];
+  }
+
+  function gateCards(gates) {
     const hasReceipt = Object.keys(gates).length > 0;
-    const anyManualGate = GATES.some(([, key]) => gateIsManual(key, (gates[key] || {}).status || "-"));
-    const gateCards = GATES.map(([id, key, caption]) => {
-      const gate = gates[key] || {};
+    return GATES.map(([id, key, caption]) => {
+      const gate = gates[key] || (key === "Item5" && gates["Item 5"]) || {};
       const rawStatus = gate.status || "-";
       const unchecked = rawStatus === "-";
       const status = unchecked && hasReceipt ? "NOT CHECKED" : displayGateStatus(key, rawStatus);
       const tip = gateTooltip(key, rawStatus);
       return `<div class="gate-card ${badgeClass(status)}"${tip ? ` title="${esc(tip)}"` : ""}>
-        <div class="gate-status"${tip ? ` title="${esc(tip)}"` : ""}>${esc(status)}</div>
+        <div class="gate-status">${esc(status)}</div>
         <div class="gate-caption">${esc(`${id} ${caption}`)}</div>
         <div class="gate-detail">${esc(gate.detail || (unchecked ? (hasReceipt ? "This run's receipt has no check for it." : "No receipt") : ""))}</div>
       </div>`;
     }).join("");
-    const failed = state.failedRuns || [];
-    const failedRows = failed.length ? failed.map((row) => `
-      <tr>
-        <td class="mono">${esc(row.name)}</td>
-        <td>${pill(row.status)}</td>
-        <td>${pill(row.failureKind)}</td>
-        <td class="mono">${esc(row.codes)}</td>
-        <td class="reason-cell" title="${esc(row.reason)}">${esc(row.reason || "-")}</td>
-        <td><button class="btn btn-sm" data-failed-open="${esc(row.name)}">Open Log Folder</button></td>
-      </tr>`).join("") : `<tr><td colspan="6" class="empty-state">No quarantined failed runs found.</td></tr>`;
-    return `<div class="view">
-      <div class="glass-card">
-        <div class="section-head" style="justify-content:space-between;">
-          <div><h2 class="card-title">Gates G0 to G6</h2>
-          <div class="card-sub">${esc(gateLabel)}</div></div>
-          <div class="gates-head-side">
-            <div class="badge-row">
-              ${pill(`Overall: ${overall || "-"}`, badgeClass(overall))}
-              ${runStatus && runStatus !== "COMPLETED" ? pill(runStatus, badgeClass(runStatus)) : ""}
-              ${pill(`consoleValuesHeld: ${held === true ? "true" : held === false ? "false" : "-"}`, held === true ? "pass" : held === false ? "fail" : "")}
-            </div>
-            <div class="toolbar-group">
-              <button class="btn btn-sm" id="openElevatedLogs" title="Open the folder with the logs">Open Elevated Logs</button>
-              <button class="btn btn-sm" id="openZipsFolder">Open Zips Folder</button>
-            </div>
-          </div>
-        </div>
-        <div class="gates-grid">${gateCards}</div>
-        ${anyManualGate ? `<div class="gate-note" title="${esc(MANUAL_GATE_NOTE)}">${esc(MANUAL_GATE_NOTE)}</div>` : ""}
-      </div>
-      <div class="glass-card">
-        <h2 class="card-title">Failed Runs Quarantine</h2>
-        <p class="card-sub">Quarantined failed runs with crash details.</p>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Run ID</th><th>Status</th><th>Failure</th><th>TDR / Crash Codes</th><th>Reason</th><th></th></tr></thead>
-          <tbody>${failedRows}</tbody>
-        </table></div>
-      </div>
-    </div>`;
   }
 
-  function wireGates() {
-    $$("[data-failed-open]", $("#viewRoot")).forEach((btn) => {
-      btn.onclick = () => call("open_failed_folder", btn.dataset.failedOpen);
-    });
-    const elevLogs = $("#openElevatedLogs");
-    if (elevLogs) elevLogs.onclick = () => call("open_elevated_logs_folder");
-    const zips = $("#openZipsFolder");
+  /** The gates of the chosen run of the chosen build. Without a choice: of the newest run. */
+  function renderGates(kit, entries, failed) {
+    const ordered = entries.slice().sort((a, b) => b.time - a.time);
+    const names = new Map(ordered.map((entry) => [entry.build, entry.name]).reverse()); // the newest name of a build wins
+    const builds = [...new Set([...ordered.map((entry) => entry.build), ...failed.map((row) => row.build || row.name)])];
+    if (!builds.length) return `<div class="glass-card empty-state">No runs yet, so there are no gates to show.</div>`;
+    const pick = gatesPick[kit];
+    const build = builds.includes(pick.build) ? pick.build : builds[0];
+    const runs = ordered.filter((entry) => entry.build === build);
+    const run = runs.find((entry) => entry.id === pick.run) || runs[0] || null;
+    const mine = failed.filter((row) => (row.build || row.name) === build);
+    const anyManual = run && GATES.some(([, key]) => gateIsManual(key, run.gates[key]?.status));
+    const failedHtml = mine.length ? `<div class="glass-card">
+        <h2 class="card-title">Failed runs of this build</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Run ID</th><th>Status</th><th>TDR / Crash Codes</th><th>Reason</th><th></th></tr></thead>
+          <tbody>${mine.map((row) => `<tr>
+            <td class="mono">${esc(row.name)}</td><td>${pill(row.failureKind || row.status)}</td><td class="mono">${esc(row.codes)}</td>
+            <td class="reason-cell" title="${esc(row.reason)}">${esc(row.reason || "-")}</td>
+            <td><button class="btn btn-sm" data-failed-open="${esc(row.name)}">Open Log Folder</button></td></tr>`).join("")}</tbody>
+        </table></div>
+      </div>` : "";
+    return `<div class="results-filter gates-pick">
+        <label class="field-label" for="gatesBuild">Build</label>${selectHtml("gatesBuild", builds.map((value) => ({ value, label: names.get(value) || value })), build)}
+        ${runs.length ? `<label class="field-label" for="gatesRun">Run</label>${selectHtml("gatesRun", runs.map((entry) => ({ value: entry.id, label: entry.label || entry.name })), run.id)}` : ""}
+        <span class="gates-folders"><button class="btn btn-sm" id="openElevatedLogs">Open Logs Folder</button>
+        ${kit === "savegame" ? `<button class="btn btn-sm" id="openZipsFolder">Open Zips Folder</button>` : ""}</span>
+      </div>
+      ${run ? `<div class="glass-card">
+        <div class="section-head" style="justify-content:space-between;">
+          <div><h2 class="card-title">${esc(run.name)}</h2><div class="card-sub">${esc(run.label)}</div></div>
+          <div class="run-head-controls">${run.status}
+            ${pill(`Overall: ${run.overall || "-"}`, badgeClass(run.overall))}
+            ${pill(`Console settings: ${run.settings || "-"}`, badgeClass(run.settings))}
+            ${run.folder}</div>
+        </div>
+        ${run.reason}
+        <div class="gates-grid">${gateCards(run.gates)}</div>
+        ${anyManual ? `<div class="gate-note">${esc(MANUAL_GATE_NOTE)}</div>` : ""}
+        ${run.findings.length ? `<div class="sub-heading">Log check</div><div class="kv-list">${run.findings.map((finding) => `<div class="kv"><span class="k">${esc(finding.what)}</span><span class="v">${esc(finding.evidence)}</span></div>`).join("")}</div>` : ""}
+      </div>` : ""}
+      ${failedHtml}`;
+  }
+
+  function wireGates(root) {
+    const kit = resultsTab === "freecam" ? "freecam" : "savegame";
+    const build = $("#gatesBuild", root);
+    if (build) build.onchange = () => { gatesPick[kit] = { build: build.value, run: null }; rerenderResults("#gatesBuild"); };
+    const run = $("#gatesRun", root);
+    if (run) run.onchange = () => { gatesPick[kit] = { build: build.value, run: run.value }; rerenderResults("#gatesRun"); };
+    const logs = $("#openElevatedLogs", root);
+    if (logs) logs.onclick = () => call("open_elevated_logs_folder");
+    const zips = $("#openZipsFolder", root);
     if (zips) zips.onclick = () => call("open_kit_zips_folder");
+  }
+
+  /** Opens the gates of the run whose row is open, else keeps the last choice. */
+  function chooseOpenRun() {
+    const flight = (freecam?.history || []).find((one) => flightRowId(one) === selectedRunId);
+    const run = resultRuns().find((one) => one.id === selectedRunId);
+    const failed = (state.failedRuns || []).find((row, index) => failedRunRowId(row, index) === selectedRunId);
+    const entry = resultsTab === "freecam" ? flight && flightGates(flight) : run ? kitGates(run) : failed && { build: failed.build || failed.name, id: null };
+    if (entry) gatesPick[resultsTab] = { build: entry.build, run: entry.id };
   }
 
   function updateCardHtml() {
@@ -2595,6 +3152,82 @@
       install.classList.toggle("hidden", !updateState.available);
       install.disabled = updateState.busy || Boolean(state.live && state.live.running);
     }
+  }
+
+  // ------------------------------------------------------------------ command line and AI assistants
+  const CLI_COMMANDS = [
+    ["info", "The active kit and track, the active run, and how much is in Meridian"],
+    ["builds", "All builds with their slugs"],
+    ["queue", "The builds in the queue, with kit and status"],
+    ["tracks", "Tracks and routes for Freecam"],
+    ["runs --limit 20", "Past runs with FPS, gates and run IDs. --build <slug> for one build"],
+    ["status --run-id <id>", "State and result of a run. Without an ID: of the active one"],
+    ["parity --run-id <id>", "The gates of a run in detail"],
+    ["flight run --build <slug> --console series-s", "Fly Freecam. This starts the game"],
+    ["kit run --build <slug>", "Run the whole Activity Kit. This starts the game and can take hours"],
+    ["verify --zip <file>", "Check a results ZIP from anyone"],
+    ["cache clean --dry-run", "Show what old shader caches take. Without --dry-run they are deleted"],
+  ];
+
+  const codeRow = (text, note = "") => `<div class="code-row"><div><code>${esc(text)}</code>${note ? `<div class="desc">${esc(note)}</div>` : ""}</div>
+      <button class="btn btn-sm" type="button" data-copy="${esc(text)}">Copy</button></div>`;
+
+  function renderTools() {
+    const s = state.settings || {};
+    const windows = !/linux/i.test(String(state.project?.platform || ""));
+    const suffix = windows ? ".exe" : "";
+    const cli = cleanPath(s.cliPath || "");
+    const mcp = cleanPath(s.mcpPath || "");
+    const folder = windows ? "C:\\Path\\To\\" : "/path/to/";
+    const server = mcp || `${folder}meridian-mcp${suffix}`;
+    // The server finds meridian-cli in its own folder.
+    const args = mcp ? [] : ["--cli", cli || `${folder}meridian-cli${suffix}`];
+    const line = [server, ...args].map((part) => (part.startsWith("--") ? part : `"${part}"`)).join(" ");
+    const other = JSON.stringify({ mcpServers: { meridian: { command: server, ...(args.length ? { args } : {}) } } }, null, 2);
+    const on = s.mcp_flights === true;
+    return `<div class="view"><div class="settings-grid">
+        <div class="glass-card">
+          <h2 class="card-title">Command line</h2>
+          <p class="card-sub">meridian-cli uses the same builds, queue and results as this window. Add <code>--json</code> for scripts.</p>
+          ${cli ? codeRow(windows ? `cd "${cli.replace(/[\\/][^\\/]*$/, "")}"` : cli, windows ? "First go to Meridian's folder in PowerShell. Then use the commands below." : "The program")
+            : `<div class="inline-notice">meridian-cli${suffix} is not in Meridian's folder. It comes with the release ZIP.</div>`}
+          ${CLI_COMMANDS.map(([command, note]) => codeRow(`${windows ? ".\\" : "./"}meridian-cli ${command}`, note)).join("")}
+        </div>
+        <div class="glass-card">
+          <h2 class="card-title">AI assistants (MCP)</h2>
+          <p class="card-sub">Once it is set up, ask your assistant in your own words, such as "fly LarpRTX on Series S and tell me the result".</p>
+          <div class="setting-row">
+            <div class="label-col">
+              <div class="label"><label for="settingsMcpFlights">Let AI assistants start runs</label></div>
+              <div class="desc">Off by default. For the separate program meridian-mcp. It can start Freecam flights and Activity Kit runs, which start the game on this PC. Reading states and results works without this.</div>
+            </div>
+            <input type="checkbox" id="settingsMcpFlights" ${s.mcp_flights === true ? "checked" : ""}
+                   style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;" />
+          </div>
+          <div class="sub-heading">1. Get the server</div>
+          ${mcp ? `<div class="desc">meridian-mcp is in Meridian's folder. ${pill("Ready", "pass")}</div>`
+            : `<div class="desc">meridian-mcp is a separate program and not in the release ZIP. Build it once from github.com/ERROR890/meridian-mcp, then copy it to Meridian's folder.</div>`}
+          <div class="sub-heading">2. Add it to your assistant</div>
+          ${codeRow(`claude mcp add --scope user meridian -- ${line}`, "Claude Code")}
+          ${codeRow(`opencode mcp add --global meridian -- ${line}`, "OpenCode")}
+          ${codeRow(other, "Other assistants: put this into their MCP settings")}
+          <div class="sub-heading">3. Allow runs</div>
+          <div class="desc">${on ? "On. Your assistant may start runs." : "Off. Your assistant can only read. Turn on the switch above to let it start runs."}</div>
+        </div>
+      </div></div>`;
+  }
+
+  function wireTools() {
+    const root = $("#viewRoot");
+    $$("[data-copy]", root).forEach((btn) => {
+      btn.onclick = async () => toast(await copyText(btn.dataset.copy) ? "Copied" : "Could not copy. Select the text instead.");
+    });
+    const mcpFlights = $("#settingsMcpFlights");
+    if (mcpFlights) mcpFlights.onchange = async () => {
+      const result = await call("set_mcp_flights", mcpFlights.checked);
+      if (!(result && result.ok)) mcpFlights.checked = !mcpFlights.checked;
+      else renderView();
+    };
   }
 
   function renderSettings() {
@@ -2666,12 +3299,9 @@
                    style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;" />
           </div>
           <div class="setting-row">
-            <div class="label-col">
-              <div class="label"><label for="settingsMcpFlights">Let AI assistants start runs</label></div>
-              <div class="desc">Off by default. For the separate program meridian-mcp. It can start Freecam flights and Activity Kit runs, which start the game on this PC. Reading states and results works without this.</div>
-            </div>
-            <input type="checkbox" id="settingsMcpFlights" ${s.mcp_flights === true ? "checked" : ""}
-                   style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;" />
+            <div class="label-col"><div class="label"><label for="memoryTimings">Memory timings</label></div>
+              <div class="desc">Optional, such as 30-38-38-96 1T. Windows does not tell programs the timings, so type them from your BIOS or ZenTimings. New results name them. Memory speed, GPU power limit and clocks are read automatically.</div></div>
+            <input class="setting-input timings-input" id="memoryTimings" maxlength="60" value="${esc(s.memory_timings || "")}" placeholder="Not set">
           </div>
           <div class="setting-row">
             <div class="label-col"><div class="label">Active Kit</div></div>
@@ -2774,17 +3404,14 @@
       };
       blurSlider.onchange = () => call("save_settings", { background_blur: Number(blurSlider.value) });
     }
+    const timings = $("#memoryTimings");
+    if (timings) timings.onchange = () => call("save_settings", { memory_timings: timings.value });
     const themesBtn = $("#settingsOpenThemes");
     if (themesBtn) themesBtn.onclick = () => call("open_themes_folder");
     const telemetry = $("#settingsTelemetryEnabled");
     if (telemetry) telemetry.onchange = async () => {
       const result = await call("set_telemetry_enabled", telemetry.checked);
       if (!(result && result.ok)) telemetry.checked = !telemetry.checked;
-    };
-    const mcpFlights = $("#settingsMcpFlights");
-    if (mcpFlights) mcpFlights.onchange = async () => {
-      const result = await call("set_mcp_flights", mcpFlights.checked);
-      if (!(result && result.ok)) mcpFlights.checked = !mcpFlights.checked;
     };
     const betaUpdates = $("#settingsBetaUpdates");
     if (betaUpdates) betaUpdates.onchange = async () => {
@@ -2911,7 +3538,7 @@
       html = renderResults(); root.innerHTML = html; wireResults();
       if (renderedView !== "results") { renderedView = "results"; loadFreecam(); }
     }
-    else if (current === "gates") { html = renderGates(); root.innerHTML = html; wireGates(); }
+    else if (current === "tools") { root.innerHTML = renderTools(); wireTools(); }
     else { html = renderSettings(); root.innerHTML = html; wireSettings(); }
     root.scrollTop = scrollTop;
     const rankWrap = rankLeft ? $(".rank-wrap", root) : null;
@@ -2954,6 +3581,10 @@
         // A run of another window or of the command line sends no event here when it ends.
         const endedElsewhere = Boolean(state?.live?.elsewhere && !live?.running);
         updateLiveStrip(live);
+        if (live?.running && $("#benchChecklist")) {
+          $("#benchChecklist").remove();
+          $("#liveConsole")?.classList.remove("hidden");
+        }
         if (state) state.live = live;
         if (endedElsewhere) await refreshState();
         setFreecamRunning(Boolean(live && live.running));
@@ -2975,7 +3606,7 @@
     if (sidebarKit) sidebarKit.onchange = () => call("set_test_kit", sidebarKit.value);
     const addKit = $("#sidebarAddKit"); if (addKit) addKit.onclick = () => call("add_kit");
     const remKit = $("#sidebarRemoveKit"); if (remKit) remKit.onclick = () => call("remove_kit");
-    const refresh = $("#refreshBtn"); if (refresh) refresh.onclick = () => { refreshState(); if (["freecam", "results", "benchmarks"].includes(current)) loadFreecam(); };
+    const refresh = $("#refreshBtn"); if (refresh) refresh.onclick = () => { loadPcSpec(); refreshState(); if (["freecam", "results", "benchmarks"].includes(current)) loadFreecam(); };
     const modalClose = $("#modalClose"); if (modalClose) modalClose.onclick = closeModal;
     const cancel = $("#cancelModal"); if (cancel) cancel.onclick = closeModal;
     const backdrop = $("#modalBackdrop"); if (backdrop) backdrop.onclick = (e) => { if (e.target === backdrop) closeModal(); };
@@ -3010,7 +3641,8 @@
   }
 
   window.previewShowView = (view) => {
-    current = view;
+    if (view === "gates" || view === "results") resultsMode = view === "gates" ? "gates" : "runs";
+    current = view === "gates" ? "results" : view;
     updateNav();
     updateTopbar();
     renderView();
@@ -3025,9 +3657,19 @@
     if (sel && match) sel.value = match.id;
   };
 
+  async function loadPcSpec() {
+    if (!isTauri()) return;
+    tauriInvoke("capture_readiness").then(info => { capture = info || {}; refreshChecklist(); })
+      .catch(() => { capture = { mayRecord: false }; refreshChecklist(); });
+    try { pcSpec = (await tauriInvoke("pc_spec")) || {}; } catch (_) { return; }
+    const strip = $(".hardware-strip");
+    if (strip) strip.outerHTML = renderHardwareStrip();
+  }
+
   async function initState() {
     setStatus("Connecting...");
     wireTauriEvents();
+    loadPcSpec();
     try {
       state = await api().get_state();
       renderAll();

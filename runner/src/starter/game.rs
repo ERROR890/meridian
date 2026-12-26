@@ -26,9 +26,9 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Memory::{
-    CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE,
-    MEMORY_BASIC_INFORMATION, MapViewOfFile, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
-    VirtualQueryEx,
+    CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEM_COMMIT, MEM_FREE, MEM_PRIVATE, MEM_RELEASE,
+    MEM_RESERVE, MEMORY_BASIC_INFORMATION, MapViewOfFile, PAGE_GUARD, PAGE_NOACCESS,
+    PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx, VirtualQueryEx,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{
@@ -53,7 +53,8 @@ pub const DLL_NAME: &str = "runner_camera.dll";
 /// How the title's image is found in the started process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Image {
-    /// A module whose name holds the start of the title's BLAKE3.
+    /// A module whose name holds the start of the title's BLAKE3, or private
+    /// memory with the title's PE header.
     Module,
     /// The dummy prints its fake image's address (tests only).
     Printed,
@@ -242,6 +243,14 @@ impl Game {
         self.tree.ends_with_us(false)
     }
 
+    /// The process `pid`, if the build has started it or is it.
+    pub fn of_tree(&self, pid: u32) -> Option<Member> {
+        // Nothing of another program is opened.
+        let listed = self.tree.pids().contains(&pid);
+        let member = listed.then(|| Member::open(pid))??;
+        (self.tree.holds(member.handle()) && !member.is_from_windows()).then_some(member)
+    }
+
     /// Whether a process of the tree runs.
     pub fn runs(&mut self) -> bool {
         self.look_around();
@@ -374,15 +383,40 @@ impl Member {
         self.read(at, &mut b).map(|()| u64::from_le_bytes(b))
     }
 
-    /// The protection of the page at `at`.
-    pub fn protection(&self, at: u64) -> u32 {
-        // SAFETY: fills one structure; 0 stays if the call fails.
+    /// The pages around `at` that are alike, or none past the last address.
+    fn region(&self, at: u64) -> Option<MEMORY_BASIC_INFORMATION> {
+        // SAFETY: fills one structure.
         unsafe {
             let mut m: MEMORY_BASIC_INFORMATION = zeroed();
             let size = size_of::<MEMORY_BASIC_INFORMATION>();
-            VirtualQueryEx(self.handle(), at as *const c_void, &mut m, size);
-            m.Protect
+            (VirtualQueryEx(self.handle(), at as *const c_void, &mut m, size) != 0).then_some(m)
         }
+    }
+
+    /// The protection of the page at `at`; 0 if it can't be told.
+    pub fn protection(&self, at: u64) -> u32 {
+        self.region(at).map_or(0, |m| m.Protect)
+    }
+
+    /// Whether there is any memory at `at`.
+    pub fn is_taken(&self, at: u64) -> bool {
+        self.region(at).is_some_and(|m| m.State != MEM_FREE)
+    }
+
+    /// Where the private memory blocks start that can be read there.
+    pub fn private_blocks(&self) -> Vec<u64> {
+        let (mut found, mut at) = (vec![], 0);
+        while let Some(m) = self.region(at) {
+            let start = m.BaseAddress as u64;
+            if m.AllocationBase == m.BaseAddress
+                && (m.State, m.Type) == (MEM_COMMIT, MEM_PRIVATE)
+                && m.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
+            {
+                found.push(start);
+            }
+            at = start + m.RegionSize as u64;
+        }
+        found
     }
 
     pub fn modules(&self) -> Result<Vec<Module>, String> {
@@ -415,6 +449,56 @@ impl Member {
         }
         // An empty list proves nothing about our DLL.
         if found.is_empty() { Err("the module list is empty".into()) } else { Ok(found) }
+    }
+
+    /// Runs `code` with one argument on a new thread of this process and waits
+    /// for its answer.
+    ///
+    /// # Safety
+    /// `code` is a function of this process that takes the argument.
+    unsafe fn thread(
+        &self,
+        what: &str,
+        code: u64,
+        argument: u64,
+        wait: Duration,
+    ) -> Result<u32, String> {
+        // SAFETY: as promised by the caller; the thread's handle is closed.
+        unsafe {
+            let code: unsafe extern "system" fn(*mut c_void) -> u32 = transmute(code as usize);
+            let thread = CreateRemoteThread(
+                self.handle(),
+                std::ptr::null(),
+                0,
+                Some(code),
+                argument as *const c_void,
+                0,
+                std::ptr::null_mut(),
+            );
+            if thread.is_null() {
+                return Err(last_error(&format!("{what}: CreateRemoteThread")));
+            }
+            let waited = WaitForSingleObject(thread, wait.as_millis() as u32);
+            let mut answer = 0;
+            let answered = GetExitCodeThread(thread, &mut answer);
+            CloseHandle(thread);
+            if waited != WAIT_OBJECT_0 || answered == 0 {
+                return Err(format!("{what}: no answer within {} s", wait.as_secs()));
+            }
+            Ok(answer)
+        }
+    }
+
+    /// Lets this process, which has the focus, put `window` in front.
+    pub fn hand_focus_to(&self, window: HWND) -> Result<(), String> {
+        let what = "putting the game's window in front";
+        let code = system(windows_sys::core::w!("user32.dll"), c"SetForegroundWindow")?;
+        // SAFETY: a process with a window has user32, at the same address as
+        // here; the function takes one window.
+        match unsafe { self.thread(what, code, window as u64, Duration::from_secs(1)) }? {
+            0 => Err(format!("{what}: Windows refused it")),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -455,26 +539,7 @@ impl Game {
                     return Err(last_error(&format!("{what}: writing into the game")));
                 }
             }
-            let code: unsafe extern "system" fn(*mut c_void) -> u32 = transmute(code as usize);
-            let thread = CreateRemoteThread(
-                self.handle(),
-                std::ptr::null(),
-                0,
-                Some(code),
-                place,
-                0,
-                std::ptr::null_mut(),
-            );
-            if thread.is_null() {
-                return Err(last_error(&format!("{what}: CreateRemoteThread")));
-            }
-            let waited = WaitForSingleObject(thread, wait.as_millis() as u32);
-            let mut answer = 0;
-            let answered = GetExitCodeThread(thread, &mut answer);
-            CloseHandle(thread);
-            if waited != WAIT_OBJECT_0 || answered == 0 {
-                return Err(format!("{what}: no answer within {} s", wait.as_secs()));
-            }
+            let answer = self.thread(what, code, place as u64, wait)?;
             if !bytes.is_empty() {
                 VirtualFreeEx(self.handle(), place, 0, MEM_RELEASE);
             }
@@ -486,7 +551,12 @@ impl Game {
     pub fn load(&self, dll: &Path) -> Result<Module, String> {
         let path: Vec<u8> = wide(dll.as_os_str()).iter().flat_map(|c| c.to_le_bytes()).collect();
         let what = "loading the DLL";
-        let answer = self.call(what, kernel32(c"LoadLibraryW")?, &path, Duration::from_secs(30))?;
+        let answer = self.call(
+            what,
+            system(windows_sys::core::w!("kernel32.dll"), c"LoadLibraryW")?,
+            &path,
+            Duration::from_secs(30),
+        )?;
         match self.dll()? {
             Some(m) if answer == m.base as u32 => Ok(m),
             found => Err(format!(
@@ -556,17 +626,12 @@ impl Game {
     }
 }
 
-/// The address of a kernel32 function. It is the same in every process of
-/// the same kind until Windows restarts.
-fn kernel32(name: &std::ffi::CStr) -> Result<u64, String> {
-    // SAFETY: kernel32 is always loaded.
-    let f = unsafe {
-        GetProcAddress(
-            GetModuleHandleW(windows_sys::core::w!("kernel32.dll")),
-            name.as_ptr().cast(),
-        )
-    };
-    f.map(|f| f as usize as u64).ok_or_else(|| last_error("finding a kernel32 function"))
+/// The address of a function of kernel32 or user32. It is the same in every
+/// process of the same kind until Windows restarts.
+fn system(module: windows_sys::core::PCWSTR, name: &std::ffi::CStr) -> Result<u64, String> {
+    // SAFETY: a name that ends with 0; we use both modules, so they are loaded.
+    let f = unsafe { GetProcAddress(GetModuleHandleW(module), name.as_ptr().cast()) };
+    f.map(|f| f as usize as u64).ok_or_else(|| last_error("finding a function of Windows"))
 }
 
 /// Where the DLL's exports are, from its start: `start` and `stop`.

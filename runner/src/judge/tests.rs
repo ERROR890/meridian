@@ -330,7 +330,12 @@ fn a_sky_that_was_not_held_fails() {
     // The clock runs on a little between two checks.
     passes(&with(|l| middle(l).minute = 5));
     let v = with(|l| middle(l).to = 0x36a8_3d84);
-    fails(&v, "to CLEAR (0x36a83d84) during the route");
+    passes(&v);
+    assert!(
+        v.notes.iter().any(|n| n.contains("weather not held (warning):") && n.contains("to CLEAR (0x36a83d84) during the route")),
+        "expected weather warning note in {:?}",
+        v.notes
+    );
     fails(&with(|l| l.meant = None), "which weather was held");
     // Midnight is near midnight.
     let mut log = GOOD.log();

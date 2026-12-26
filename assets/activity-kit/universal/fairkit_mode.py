@@ -1285,7 +1285,15 @@ def run_pass(entry: dict, root: Path, run_dir: Path, config: dict, code: str) ->
     if input_error:
         summary["input_error"] = input_error
     (run_dir / f"{tag}.json").write_text(json.dumps(summary, indent=4), encoding="ascii", errors="replace")
+    if no_frames and world_start is not None and not crashed and not guard.reason and not input_error:
+        raise FrameCaptureError(f"{tag}: {no_frames}. Check the MangoHud Vulkan layer in Proton, "
+                                f"autostart_log and write access to {mangohud_dir}. "
+                                "Run run-linux.sh --check before retrying. No score was recorded.")
     return summary
+
+
+class FrameCaptureError(RuntimeError):
+    """A broken capture affects every console. Never probe settings or mark it done."""
 
 
 def _ints(rows, column):
@@ -1627,7 +1635,8 @@ def _execute_suite(config: dict, root: Path, results_root: Path, zips_root: Path
                 log_lines.append(line)
                 print(line)
         elif entry.get("preload_before") and launch is not None:
-            for line in launch.prepare(console or "series-s", root / "gamelogs" / launch.name):
+            prepared = fair_run.pass_environment(entry) if fair_run else entry.get("environment")
+            for line in launch.prepare(console or "series-s", root / "gamelogs" / launch.name, prepared):
                 log_lines.append(line)
                 print(line)
         summary = fair_run.run(entry) if fair_run is not None else run_pass(with_stop(entry), root, run_dir, config, code)
@@ -1739,7 +1748,8 @@ def run_suite(config: dict, config_path: Path, code: str, only: str | None) -> i
             if not e.get("save_target"):
                 print(f"NOTE: {tag} has no save_target: the console settings file can't be written for it")
         log_dir = _resolve_from(root, config.get("fair_game_log_dir", str(kit_root / "gamelogs" / _build)))
-        fair_run = fair_mode.FairRun(kit_root, console, prefixes, rt_kind, log_dir, run_pass=None, log=print)
+        fair_run = fair_mode.FairRun(kit_root, console, prefixes, rt_kind, log_dir, run_pass=None, log=print,
+                                     known=fair_mode.known_restores(info, str(_build), prefixes))
         config = {**config, "kit": config.get("kit") or "2026-12-24-activity-kit-universal"}
     _write_suite_info(config, root, results_root, code, started)
     if fair_run is not None:
@@ -1896,7 +1906,8 @@ def run_queue(config: dict, config_path: Path, code: str, only: str | None,
                 launcher = info.get("launcher")
                 log_dir = kit_root / "gamelogs" / (launcher if launcher and launcher != "auto" else build)
                 fair_run = fair_mode.FairRun(kit_root, console, prefixes, queue_entry["rt"], log_dir,
-                                             run_pass=None, log=print)
+                                             run_pass=None, log=print,
+                                             known=fair_mode.known_restores(info, build, prefixes))
             started = dt.datetime.now()
             try:
                 _execute_suite(config, kit_root, results_root, zips_root, name, code, entries,
@@ -1909,6 +1920,8 @@ def run_queue(config: dict, config_path: Path, code: str, only: str | None,
                         handle.write(f"{dt.datetime.now().strftime('%H:%M:%S')} ERROR {exc}\n")
                 except OSError:
                     pass
+                if isinstance(exc, FrameCaptureError):
+                    return 1
                 continue
             ran_any = True
             with done_path.open("a", encoding="utf-8") as handle:

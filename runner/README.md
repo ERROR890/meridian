@@ -49,7 +49,7 @@ cargo build --release --locked --config "target.x86_64-pc-windows-msvc.rustflags
 
 Pass `--config` rather than setting `RUSTFLAGS`, because `RUSTFLAGS` replaces the `rustflags` in `.cargo\config.toml` and would drop `+crt-static`. The `--remap-path-prefix` flag keeps the user's home-folder path out of `meridian-runner.exe` and `runner_camera.dll`.
 
-`meridian-runner.exe`, `runner_camera.dll` and the folder `tools` belong side by side. In `target\release` there is no `tools`, so give `--presentmon` there. In this repository PresentMon is in `assets\activity-kit\tools`, and `tools\package.py` puts it beside the runner. The tests use a stand-in for the game and for PresentMon, press no real key, and also pass when `tools\PresentMon.exe` is not in the checkout. Two more tests run only on request, with `cargo test --lib --locked -- --ignored`: one runs the real PresentMon, the other shows the recorder's window for 3 s.
+`meridian-runner.exe`, `runner_camera.dll` and the folder `tools` belong side by side. In `target\release` there is no `tools`, so give `--presentmon` there. In this repository PresentMon is in `assets\activity-kit\tools`, and `tools\package.py` puts it beside the runner. The tests use a stand-in for the game and for PresentMon, press no real key, and also pass when `tools\PresentMon.exe` is not in the checkout. Two more tests run only on request, with `cargo test --lib --locked -- --ignored`: one runs the real PresentMon, the other shows the recorder's window for 3 s. A third, `cargo test --test flights --locked -- --ignored`, takes the focus on the desktop for some seconds.
 
 ## Good to know
 
