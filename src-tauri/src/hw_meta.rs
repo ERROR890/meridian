@@ -300,7 +300,9 @@ fn probe_system(meta: &mut HwMeta) {
 /// The speed and the modules from the same answer. The slowest module sets the speed of all.
 fn parse_memory_json(json: &str) -> (Option<u32>, Option<String>) {
     let parsed: Value = serde_json::from_str(json.trim()).unwrap_or(Value::Null);
-    let sticks: Vec<&Value> = match &parsed["Memory"] {
+    // Windows PowerShell 5.1 can write a list as {"value":[...],"Count":2}.
+    let memory = &parsed["Memory"];
+    let sticks: Vec<&Value> = match if memory["value"].is_array() { &memory["value"] } else { memory } {
         Value::Array(sticks) => sticks.iter().collect(),
         one @ Value::Object(_) => vec![one],
         _ => return (None, None),
@@ -518,11 +520,22 @@ mod tests {
         let stick = r#"{"Manufacturer":"CORSAIR","PartNumber":"CMT32GX5M2X6200C36 ","Capacity":17179869184,"ConfiguredClockSpeed":6000}"#;
         let (speed, modules) = parse_memory_json(&format!(r#"{{"Manufacturer":"Maker","Model":"X","Memory":[{stick},{stick}]}}"#));
         assert_eq!((speed, modules.as_deref()), (Some(6000), Some("2 x 16 GB CORSAIR CMT32GX5M2X6200C36")));
+        let (speed, modules) = parse_memory_json(&format!(r#"{{"Memory":{{"value":[{stick},{stick}],"Count":2}}}}"#));
+        assert_eq!((speed, modules.as_deref()), (Some(6000), Some("2 x 16 GB CORSAIR CMT32GX5M2X6200C36")));
         let (speed, modules) = parse_memory_json(&format!(r#"{{"Memory":{stick}}}"#));
         assert_eq!((speed, modules.as_deref()), (Some(6000), Some("1 x 16 GB CORSAIR CMT32GX5M2X6200C36")));
         let mixed = r#"{"Memory":[{"Manufacturer":"Unknown","Capacity":8589934592,"ConfiguredClockSpeed":3600},{"Capacity":17179869184,"ConfiguredClockSpeed":3200}]}"#;
         assert_eq!(parse_memory_json(mixed), (Some(3200), Some("1 x 8 GB; 1 x 16 GB".into())));
         for none in ["", "[]", r#"{"Memory":null}"#, r#"{"Memory":[]}"#] { assert_eq!(parse_memory_json(none), (None, None), "{none}"); }
+    }
+
+    /// Asks this PC. Run by hand: cargo test this_pc -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn this_pc_names_its_memory() {
+        let meta = now();
+        println!("{meta:?}");
+        assert!(meta.ram_speed_mts.is_some() && meta.ram_modules.is_some());
     }
 
     #[test]
