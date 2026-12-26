@@ -216,6 +216,17 @@ pub(crate) fn peak_of(load: &[Load], windows: &BTreeMap<usize, (i64, i64)>, what
         .filter_map(|row| row.values[what as usize]).reduce(f64::max).map(|mb| mb as u64)
 }
 
+/// How the graphics card ran during the zones: its real clocks, power and temperature. Null when nothing was read.
+pub(crate) fn graphics_card(load: &[Load], windows: &BTreeMap<usize, (i64, i64)>) -> Value {
+    let read = |at: usize| load.iter().filter(|row| windows.values().any(|(from, to)| (*from..=*to).contains(&row.qpc)))
+        .filter_map(|row| row.values[at]).collect::<Vec<f64>>();
+    let average = |at: usize| mean(&read(at)).map(|value| value.round() as u64);
+    let highest = |at: usize| read(at).into_iter().reduce(f64::max).map(|value| value.round() as u64);
+    if average(GPU_CLOCK).or(average(POWER)).is_none() { return Value::Null; }
+    json!({"core_mhz": average(GPU_CLOCK), "core_peak_mhz": highest(GPU_CLOCK), "memory_mhz": average(GPU_MEMORY_CLOCK),
+        "power_w": average(POWER), "power_peak_w": highest(POWER), "temp_peak_c": highest(TEMPERATURE)})
+}
+
 /// What other programs did during the zones of the round in `folder`, for the flight's freecam.json. Null when nothing
 /// was read. A zone is busy when the load stayed over a limit for `SUSTAINED` readings.
 pub(crate) fn background(folder: &Path) -> Value {

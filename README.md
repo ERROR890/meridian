@@ -34,7 +34,7 @@ Meridian runs on Windows and has two kits. They keep separate results and never 
 1. Download the latest release from the [Releases page](https://github.com/ERROR890/meridian/releases). Take `Meridian-<version>-win-x64.zip`; the `-update-` zip is for the in-app updater.
 2. Extract the archive and start `Meridian.exe`. Both kits need the right to record frame times: right-click `Meridian.exe` and choose **Run as administrator**, or click **Allow without admin** in **Settings** once, which adds your account to **Performance Log Users**, and sign in to Windows again.
 3. Add or select a build in **Benchmarks**, then click **Run Selected**.
-4. Inspect completed results and gate/parity warnings in **Results** and **Gates & Logs**.
+4. Inspect completed results and gate/parity warnings in **Results**: **Gates** there shows every gate of the build and run you choose.
 
 ## Architecture
 
@@ -175,11 +175,18 @@ meridian-cli status --run-id <id> --json
 meridian-cli parity --run-id <id> --json
 meridian-cli verify --zip <results ZIP> --json
 meridian-cli cache clean [--all | --build <slug or name>] [--dry-run] --json
+meridian-cli info
+meridian-cli builds
+meridian-cli queue
+meridian-cli tracks
+meridian-cli runs [--build <slug or name>] [--limit <1 to 500>]
 ```
+
+The last five only show what Meridian has: `info` the active kit, the chosen track, the active run and the number of builds, `builds`, `queue` and `tracks` the lists of the app, and `runs` the past runs, newest first, with FPS, gates and the ids for `status` and `parity`. They print a table, or one line of JSON with `--json`. The app shows all commands under **CLI & MCP**.
 
 `cache clean` frees disk space by deleting shader caches: `cache\<build>` and `freecam\cache\<build>-<console>` in the build folder. Without an option it takes only old builds: those that are no longer in Meridian or cannot run, and those whose cache did not change for 30 days. Builds in the queue are never old. `--all` takes every build and `--build` one. `--dry-run` only shows the file count and the size in GB. Games, saves, builds and results stay, and so does a folder with such files in it (`skipped` in the answer). It does nothing while a run is active. The next run of a build makes its shaders again and takes longer to start. The same is under **Settings**, **Shader caches**.
 
-`flight run` flies Freecam once (`--console` is `series-s` by default, or `series-x`). `--track` chooses a track or route by its name for this flight only; without it the flight uses the one chosen in the app. `--repeat` flies that often in a row, each with its own results, and `--wait-idle` waits before each flight until other programs are quiet. `kit run` does the whole Activity Kit (Series S and Series X together by default with `--console both`, or one console via `series-s` / `series-x`), leaves a results ZIP and can take hours. On Windows, `kit run` prompts for admin rights (UAC) when started from a non-admin shell so ETW frame capture and NVIDIA/RTSS/Process Lasso settings apply; pass `--no-elevate` to skip. It uses the Activity Kit even when Freecam is chosen in the app. Both print their answer when the run starts and end when it ends. The app and the command line never run at the same time, and **Abort** in the app also stops a run from the command line. `kit run` changes nothing in the queue. It refuses a build that an older kit set up: press **Build** for it in the app first. `--mcp` says that `meridian-mcp`, the server for AI assistants, asks for the run: Meridian then refuses unless **Settings > Let AI assistants start runs** is on. It is off by default.
+`flight run` flies Freecam once (`--console` is `series-s` by default, or `series-x`). `--track` chooses a track or route by its name for this flight only; without it the flight uses the one chosen in the app. `--repeat` flies that often in a row, each with its own results, and `--wait-idle` waits before each flight until other programs are quiet. `kit run` does the whole Activity Kit (Series S and Series X together by default with `--console both`, or one console via `series-s` / `series-x`), leaves a results ZIP and can take hours. On Windows, `kit run` prompts for admin rights (UAC) when started from a non-admin shell so ETW frame capture and NVIDIA/RTSS/Process Lasso settings apply; pass `--no-elevate` to skip. It uses the Activity Kit even when Freecam is chosen in the app. Both print their answer when the run starts and end when it ends. The app and the command line never run at the same time, and **Abort** in the app also stops a run from the command line. `kit run` changes nothing in the queue. It refuses a build that an older kit set up: press **Build** for it in the app first. `--mcp` says that `meridian-mcp`, the server for AI assistants, asks for the run: Meridian then refuses unless **CLI & MCP > Let AI assistants start runs** is on. It is off by default.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -289,7 +296,7 @@ This writes the entry below to the global `opencode.json`:
 }
 ```
 
-Reading states and reports works right away. An assistant can start flights and kit runs only while **Settings > Let AI assistants start runs** is on in Meridian. It is off by default.
+Reading states and reports works right away. An assistant can start flights and kit runs only while **CLI & MCP > Let AI assistants start runs** is on in Meridian. It is off by default.
 
 ## Features
 
@@ -297,6 +304,7 @@ Reading states and reports works right away. An assistant can start flights and 
 - **Freecam flights:** the same camera flight for every build, at Series S (default) or Series X settings, with FPS per zone, a comparison of your builds and a check of the game's log. See [Freecam](#freecam).
 - **Pre-checks:** before a run, Meridian looks for things that spoil it, such as a launcher instead of the engine exe, leftover mod loaders in the game folder or a missing `SDL3.dll`. Kit runs only show these as notes.
 - **Isolated save handling:** each pass gets a fresh save copy; launchers use the generated `DATA_DIR` and `builds/_auto/larp-play.ps1` handoff without touching personal saves.
+- **PC tuning in every result:** memory speed and modules, the graphics card's power limit against its default, and for Freecam flights the real GPU clocks, power and temperature. Windows does not tell programs the memory timings, so you can type them under **Settings**. The comparison says when two results were tuned differently.
 - **1 Hz GPU telemetry:** records NVIDIA and AMD telemetry with graceful fallback to Windows GPU counters, selecting the highest-VRAM adapter where multiple GPUs are present.
 - **Optional shader-cache wipe:** `-WipeShaderCache` clears known cache folders, including `AMD\DxcCache`, and skips locked files safely.
 - **UAC environment forwarding:** all `BENCH_*` variables, including game/build paths and profile settings, are carried across elevation; missing game setup exits non-zero so failed runs are marked failed.
@@ -364,7 +372,7 @@ Do not change `latest.json` on that branch. v0.2.0-rc3, v0.2.0-rc3a and v0.3.0-b
 - **Force a specific Direct3D adapter:** set `BENCH_ENV=LARP_D3D12_ADAPTER=<name>` before launching or in the project environment.
 - **Dry run without ETW:** opt in with `BENCH_ALLOW_NO_ETW=1` when testing pipeline flow without frame capture.
 - **Console windows:** background telemetry helpers, preload scripts, and launcher wrappers are launched hidden; keep live logs visible in the app's **Live Console**.
-- **Failed runs:** **Results** lists runs that failed or were stopped, with the reason. The kit keeps their files in its `results/` folder. Check the Gates & Logs view and the logs in `%TEMP%\DoraBench` (the folder keeps its earlier name, because the kit writes there too) for details.
+- **Failed runs:** **Results** lists runs that failed or were stopped, with the reason. The kit keeps their files in its `results/` folder. Check **Results**, **Gates** and the logs in `%TEMP%\DoraBench` (the folder keeps its earlier name, because the kit writes there too) for details.
 - **Privacy:** result ZIPs scrub Windows user-profile paths, account names, and machine names from packed logs and JSON before archiving.
 - **Report a problem:** **Report Issue** opens a pre-filled GitHub issue in your browser and copies the full log. User names, computer names, e-mail addresses and secrets are taken out. Meridian sends nothing itself: read the text, then submit it on GitHub.
 - **Kit scripts:** `assets/activity-kit` is the source of the Activity Kit. After a change in it, run `python tools/package.py kit` to rebuild `assets/activity-kit.zip`.

@@ -623,6 +623,7 @@ impl Flight {
                 "findings": checked.findings.iter().map(|f| json!({"what": f.what, "evidence": f.evidence})).collect::<Vec<_>>()});
             self.write_json(&flight.join("gate_receipt.json"), &receipt);
         }
+        summary["hardware"] = json!(run_hardware(&read_state()));
         self.write_json(&flight.join("freecam.json"), &summary);
     }
 

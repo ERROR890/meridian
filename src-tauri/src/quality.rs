@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::flight_points::{frames_in, parse_frames, parse_load, peak_of, windows, Peak};
+use crate::flight_points::{frames_in, graphics_card, parse_frames, parse_load, peak_of, windows, Peak};
 
 /// A frame is a stutter when it took more than twice the median of the frames around it.
 const STUTTER: f64 = 2.0;
@@ -104,6 +104,7 @@ pub(crate) fn of(folder: &Path) -> Value {
         "stutter_pct": round(zones.iter().map(|zone| stutter_ms(&zone.frames)).sum::<f64>() / whole * 100.0, 2),
         "slowest": slowest.iter().map(|(zone, at, ms)| json!({"zone": zone, "second": round(*at, 1), "ms": round(*ms, 1)})).collect::<Vec<_>>(),
         "ram_peak_mb": peak(Peak::Ram), "vram_peak_mb": peak(Peak::Vram), "vram_total_mb": peak(Peak::VramTotal),
+        "graphics_card": graphics_card(&load, &windows),
         "engine": engine(&zones),
     })
 }
@@ -163,6 +164,11 @@ mod tests {
         for at in 0..1000 { frames.push_str(&format!("demo.exe,42,0xA,{},{}\n", if at == 500 { 300 } else { 10 }, 10_000 + at)); }
         fs::write(run.join("frames.csv"), frames).unwrap();
         fs::write(run.join("camera.log"), "H 2 1000 20 1 10\nU 3 21 2 6 1\nP 4 10000\nP 5 11000\n").unwrap();
+        assert!(of(&dir.0)["graphics_card"].is_null());
+        let row = |qpc: u32, core: u32, watts: u32| format!("{qpc},1,,,,,,90,,,{core},14001,{watts},60,,\n");
+        fs::write(dir.0.join(crate::flight_load::FILE), format!("{}\n{}{}{}", crate::flight_load::HEADER, row(10_100, 2700, 240), row(10_900, 2800, 250), row(12_000, 300, 20))).unwrap();
+        assert_eq!(of(&dir.0)["graphics_card"], json!({"core_mhz": 2750, "core_peak_mhz": 2800, "memory_mhz": 14001, "power_w": 245, "power_peak_w": 250, "temp_peak_c": 60}));
+        fs::remove_file(dir.0.join(crate::flight_load::FILE)).unwrap();
         let found = of(&dir.0);
         assert_eq!((&found["over50"], &found["over100"], &found["over250"]), (&json!(1), &json!(1), &json!(1)));
         assert_eq!(found["slowest"][0], json!({"zone": 3, "second": 0.5, "ms": 300.0}));

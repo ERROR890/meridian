@@ -6,8 +6,8 @@
     benchmarks: { title: "Benchmarks", subtitle: "" },
     builds: { title: "Builds", subtitle: "Builds, sources and local executables" },
     freecam: { title: "Freecam", subtitle: "One camera flight, the same for every build" },
-    results: { title: "Results", subtitle: "Every run, two runs side by side, and the ranking" },
-    gates: { title: "Gates & Logs", subtitle: "Gate checks and failed runs" },
+    results: { title: "Results", subtitle: "Every run, two runs side by side, the ranking and the gates" },
+    tools: { title: "CLI & MCP", subtitle: "Use Meridian from a terminal or through an AI assistant" },
     settings: { title: "Settings", subtitle: "Paths, defaults and appearance" },
   };
 
@@ -20,7 +20,8 @@
   let selectedRunId = null; // null keeps every run row closed
   let resultsTab = null; // "freecam" or "savegame"; follows the active kit until a tab is clicked
   let lastKitKeyForTab = null;
-  let resultsMode = "runs"; // "runs", "compare" or "ranking"
+  let resultsMode = "runs"; // "runs", "compare", "ranking" or "gates"
+  let gatesPick = { freecam: { build: null, run: null }, savegame: { build: null, run: null } }; // null picks the newest
   let resultsFilter = { text: "", console: "", failed: false };
   let comparePicks = { freecam: { a: null, b: null }, savegame: { a: null, b: null } }; // ids; null picks a fitting run
   let rankSort = { key: "avgFps", dir: "desc" };
@@ -1902,6 +1903,10 @@
   }
 
   function renderSavegameResults(runs, failed, data) {
+    if (resultsMode === "gates") {
+      const entries = runs.map(kitGates);
+      return renderGates("savegame", [...entries, ...looseReceipt(entries)], failed);
+    }
     const orderedRuns = newestFirst(runs);
     const orderedFailed = failed.slice().sort((a, b) => String(b.name || "").localeCompare(String(a.name || "")));
     const passNames = passIdsForRuns(runs);
@@ -2057,13 +2062,19 @@
       unchecked: !flight.background, settingsFail: settingsFailure(flight.check?.parity), fidelity: flight.fidelity?.score,
       facts: { Track: flightTrack(flight), Console: flight.console_label || flight.console, "Frame rate cap": flight.fps_cap, Rules: flight.rules || "before 23 Dec 2026",
         "Flight program": flight.backend || `VIrage ${flight.virage_version || flight.tool?.version || "unknown"}` },
-      soft: { "Shader heap": heap ? `${heap} MB` : "Windows default" },
+      soft: { "Shader heap": heap ? `${heap} MB` : "Windows default" }, tuning: flightTuning(flight),
       dir: flight.dir || "", settings: flight.settings || null, spread: seriesSpread(seriesFlights(flight)),
       avg: toNum(report.fps), low1: toNum(report.low_1pct_fps), p99: toNum(report.p99_ms),
       more: { low01: toNum(flight.quality?.low_01pct_fps), stutter: toNum(flight.quality?.stutter_pct), ram: toNum(flight.quality?.ram_peak_mb), vram: toNum(flight.quality?.vram_peak_mb) },
       parts: (report.passes || []).map((pass) => ({ key: `${pass.index}|${pass.name}`, label: zoneLabel(pass), avg: toNum(pass.fps), low1: toNum(pass.low_1pct_fps),
         busy: (flight.background?.zones || []).some((zone) => zone.index === pass.index && zone.busy_seconds > 0) })),
     };
+  }
+
+  const TUNING = ["Memory Speed", "Memory Modules", "Memory Timings (typed by the user)", "GPU Power Limit"];
+  function kitTuning(run) {
+    const spec = run.screen?.systemSpecification || {};
+    return Object.fromEntries(TUNING.filter((key) => spec[key]).map((key) => [key, String(spec[key])]));
   }
 
   function kitEntry(run) {
@@ -2075,7 +2086,7 @@
       group: `${platform}|${run.kit || ""}|${run.profile || ""}`, groupTitle: [run.kit, run.profile, platform].filter(Boolean).join(DOT),
       usable: toNum(run.avgFps) !== null && !["failed", "cancelled", "watchdog", "no_frames"].includes(code), busy: false,
       unchecked: true, settingsFail: settingsFailure(run.gateReceipt?.parity),
-      facts: { Kit: run.kit, Console: run.profile, System: platform }, soft: heap ? { "Shader heap": `${heap} MB` } : {},
+      facts: { Kit: run.kit, Console: run.profile, System: platform }, soft: heap ? { "Shader heap": `${heap} MB` } : {}, tuning: kitTuning(run),
       avg: toNum(run.avgFps), low1: toNum(run.low1Fps), p99: run.frameTimeDerived ? null : toNum(run.frameTimeMs),
       parts: runPassRows(run).map((row) => ({ key: String(row.pass ?? "").trim(), label: String(row.pass ?? ""), avg: toNum(row.avgFps), low1: toNum(row.low1Fps), busy: false })),
     };
@@ -2129,6 +2140,8 @@
     if (a.group !== b.group) return { fair: false, cls: "bad", title: "These two cannot be compared", notes: different };
     const notes = [...new Set([...Object.keys(a.soft), ...Object.keys(b.soft)])].filter((key) => a.soft[key] !== b.soft[key])
       .map((key) => `${key}: ${a.soft[key] || "unknown"} and ${b.soft[key] || "unknown"}`);
+    // Older results do not have these, which says nothing about a difference.
+    for (const key of TUNING) if (a.tuning[key] && b.tuning[key] && a.tuning[key] !== b.tuning[key]) notes.push(`${key}: ${a.tuning[key]} and ${b.tuning[key]}`);
     for (const [letter, one] of [["A", a], ["B", b]]) {
       if (one.settingsFail) notes.push(`${letter} did not run with the console settings${Number.isFinite(one.fidelity) ? ` (fidelity ${one.fidelity} of 100)` : ""}: ${one.settingsFail}`);
       if (one.busy) notes.push(`Other programs loaded the PC during ${letter}. Fly it again to be sure.`);
@@ -2322,6 +2335,7 @@
   }
 
   function renderFreecamResults(history) {
+    if (resultsMode === "gates") return renderGates("freecam", history.map(flightGates), []);
     if (!history.length) {
       return `<div class="glass-card empty-state">No freecam flights yet. Pick a build and run it with Freecam.</div>`;
     }
@@ -2370,7 +2384,7 @@
           ${tabButton("freecam", KIT_FREECAM_LABEL, history.length, freeActive, "resultsTabFreecam")}
           ${tabButton("savegame", KIT_ACTIVITY_LABEL, runs.length + failed.length, !freeActive, "resultsTabSavegame")}
         </div>
-        <div class="results-tabs results-mode-tabs" role="group" aria-label="View">${modeButton("runs", "Runs")}${modeButton("compare", "Compare A/B")}${modeButton("ranking", "Ranking")}</div>
+        <div class="results-tabs results-mode-tabs" role="group" aria-label="View">${modeButton("runs", "Runs")}${modeButton("compare", "Compare A/B")}${modeButton("ranking", "Ranking")}${modeButton("gates", "Gates")}</div>
       </div>
       <div class="results-panel" id="resultsPanel" role="tabpanel" aria-labelledby="${freeActive ? "resultsTabFreecam" : "resultsTabSavegame"}">
         ${panel}
@@ -2497,7 +2511,7 @@
       btn.onclick = () => toggleRunRow(btn.dataset.runToggle);
     });
     $$("[data-results-mode]", root).forEach((btn) => {
-      btn.onclick = () => { resultsMode = btn.dataset.resultsMode; root.scrollTop = 0; rerenderResults(`[data-results-mode="${resultsMode}"]`); };
+      btn.onclick = () => { resultsMode = btn.dataset.resultsMode; if (resultsMode === "gates") chooseOpenRun(); root.scrollTop = 0; rerenderResults(`[data-results-mode="${resultsMode}"]`); };
     });
     $$("[data-track] > summary", root).forEach((summary) => {
       summary.addEventListener("click", () => { const track = summary.parentElement; openTracks.set(track.dataset.track, !track.open); });
@@ -2514,6 +2528,7 @@
     const failedFilter = $("#resultsFailed", root);
     if (failedFilter) failedFilter.onchange = () => { resultsFilter.failed = failedFilter.checked; rerenderResults("#resultsFailed"); };
     wireCompare(root);
+    wireGates(root);
     $$("[data-result-tab]", root).forEach((btn) => {
       btn.onclick = () => {
         selectedPass = btn.dataset.resultTab;
@@ -2689,6 +2704,28 @@
     return `<details class="flight-findings"><summary>Smoothness and memory</summary>${lines.map(([key, value]) => `<div class="kv"><span class="k">${esc(key)}</span><span class="v">${esc(value)}</span></div>`).join("")}</details>`;
   }
 
+  /** What the PC was tuned to, under the names of a kit run's system specification. */
+  function flightTuning(flight) {
+    const pc = flight.hardware || {};
+    const watts = (value) => (Number.isFinite(value) ? `${Math.round(value)} W` : "");
+    const limit = pc.gpu_power_enforced_w ?? pc.gpu_power_limit_w;
+    const rows = { "Memory Speed": pc.ram_speed_mts ? `${pc.ram_speed_mts} MT/s` : "", "Memory Modules": pc.ram_modules || "", "Memory Timings (typed by the user)": pc.memory_timings || "",
+      "GPU Power Limit": Number.isFinite(limit) ? `${watts(limit)}${Number.isFinite(pc.gpu_power_default_w) ? ` (default ${Math.round(pc.gpu_power_default_w)}${Number.isFinite(pc.gpu_power_max_w) ? `, max ${Math.round(pc.gpu_power_max_w)}` : ""})` : ""}` : "" };
+    return Object.fromEntries(Object.entries(rows).filter(([, value]) => value));
+  }
+
+  function tuningHtml(flight) {
+    const card = flight.quality?.graphics_card;
+    const rows = flightTuning(flight);
+    if (card) {
+      if (card.core_mhz) rows["GPU clock in the flight"] = `${card.core_mhz} MHz on average, ${card.core_peak_mhz} MHz at most`;
+      if (card.memory_mhz) rows["GPU memory clock"] = `${card.memory_mhz} MHz`;
+      if (card.power_w) rows["GPU power in the flight"] = `${card.power_w} W on average, ${card.power_peak_w} W at most`;
+      if (card.temp_peak_c) rows["GPU temperature"] = `${card.temp_peak_c} \u00b0C at most`;
+    }
+    return Object.keys(rows).length ? `<details class="flight-findings"><summary>PC tuning</summary>${kvRows(rows)}</details>` : "";
+  }
+
   function renderFlight(flight) {
     const report = flight.measured || flight.warmup || {};
     const measured = Boolean(flight.measured);
@@ -2738,6 +2775,7 @@
       ${fidelity || gatePills || parity || closest || heap || load ? `<div class="badge-row">${fidelity}${gatePills}${parity}${closest}${heap}${load}</div>` : ""}
       ${seriesHtml(flight)}
       ${measured ? qualityHtml(flight.quality, passes) : ""}
+      ${tuningHtml(flight)}
       ${disturbed.length ? `<details class="flight-findings"><summary>Disturbed zones: ${disturbed.length}</summary>
         ${disturbed.map((line) => `<div class="hint">${esc(line)}</div>`).join("")}</details>` : ""}
       ${findings.length ? `<details class="flight-findings"><summary>Log check: ${findings.length} ${findings.length === 1 ? "note" : "notes"}</summary>
@@ -2944,82 +2982,119 @@
     });
   }
 
-  function renderGates() {
-    const data = state.results || {};
-    const liveGate = state.latestGateReceipt || null;
-    const liveGates = liveGate && liveGate.gates ? liveGate.gates : null;
-    const usingLive = Boolean(liveGates && Object.keys(liveGates).length);
-    const receipt = usingLive ? { gates: liveGates } : (data.gateReceipt || {});
-    const gates = receipt.gates || {};
-    const held = usingLive ? liveGate.consoleValuesHeld : data.consoleValuesHeld;
-    const verdict = usingLive ? (liveGate.overall || "") : (data.gateOverall || "");
-    // The backend settles this already. A PASS never stands next to console values that did not hold.
-    const overall = held === false && badgeClass(verdict) === "pass" ? "HOLD" : verdict;
-    const runStatus = usingLive ? (liveGate.runStatus || "") : "";
-    const gateLabel = usingLive ? (liveGate.label || "No benchmark results yet") : (data.latestLabel || "No benchmark results yet");
+  // ------------------------------------------------- results: gates of one run
+  /** A flight in the words of the gates view. */
+  function flightGates(flight) {
+    const check = flight.check || {};
+    const version = [flight.version, flight.ref].filter(Boolean).join(" ");
+    return {
+      id: flightRowId(flight), build: flight.slug || flight.build || "", name: [flight.build || flight.slug || "Flight", version].filter(Boolean).join(" "),
+      time: Date.parse(flight.started_utc || "") || 0, label: [flightDateShort(flight.started_utc), flight.console_label || flight.console, flightTrack(flight)].filter(Boolean).join(DOT),
+      overall: check.overall || "", gates: { ...(check.parity ? { Parity: check.parity } : {}), ...(check.gates || {}) }, settings: check.parity?.status || "",
+      findings: Array.isArray(check.findings) ? check.findings : [], status: flightStatusPill(flight), reason: outcomeReasonHtml(flight),
+      folder: flight.dir ? `<button class="btn btn-sm" data-flight-dir="${esc(flight.dir)}">Open Folder</button>` : "",
+    };
+  }
+
+  function kitGates(run) {
+    const receipt = run.gateReceipt || {};
+    const held = run.consoleValuesHeld;
+    const build = run.build || run.label || "Run";
+    return {
+      id: run.id, build, name: build, time: runTime(run) ?? 0, label: [runDateText(run), runRefText(run), run.profile, isLinuxRun(run) ? "Linux" : ""].filter(Boolean).join(DOT),
+      // The backend settles this already. A PASS never stands next to console values that did not hold.
+      overall: held === false && badgeClass(run.gateOverall) === "pass" ? "HOLD" : run.gateOverall || "", gates: receipt.gates || {},
+      settings: held === true ? "PASS" : held === false ? "FAIL" : "", findings: [], status: runStatusPill(run), reason: outcomeReasonHtml(run),
+      folder: `<button class="btn btn-sm" data-run-folder="${esc(run.id)}" ${zipButtonAttrs(run, "Show in folder")}>Show ZIP</button>`, made: receipt.generatedUtc || "",
+    };
+  }
+
+  /** The newest receipt in the kit's own folder, when it belongs to none of the listed runs: a stopped run leaves no ZIP. */
+  function looseReceipt(entries) {
+    const live = state.latestGateReceipt;
+    if (!live || !Object.keys(live.gates || {}).length || entries.some((entry) => entry.made && entry.made === live.generatedUtc)) return [];
+    return [kitGates({ id: "receipt", build: live.label || "Newest receipt", date: live.generatedUtc, gateReceipt: live, gateOverall: live.overall, consoleValuesHeld: live.consoleValuesHeld, status: live.runStatus || "Recorded" })];
+  }
+
+  function gateCards(gates) {
     const hasReceipt = Object.keys(gates).length > 0;
-    const anyManualGate = GATES.some(([, key]) => gateIsManual(key, (gates[key] || {}).status || "-"));
-    const gateCards = GATES.map(([id, key, caption]) => {
-      const gate = gates[key] || {};
+    return GATES.map(([id, key, caption]) => {
+      const gate = gates[key] || (key === "Item5" && gates["Item 5"]) || {};
       const rawStatus = gate.status || "-";
       const unchecked = rawStatus === "-";
       const status = unchecked && hasReceipt ? "NOT CHECKED" : displayGateStatus(key, rawStatus);
       const tip = gateTooltip(key, rawStatus);
       return `<div class="gate-card ${badgeClass(status)}"${tip ? ` title="${esc(tip)}"` : ""}>
-        <div class="gate-status"${tip ? ` title="${esc(tip)}"` : ""}>${esc(status)}</div>
+        <div class="gate-status">${esc(status)}</div>
         <div class="gate-caption">${esc(`${id} ${caption}`)}</div>
         <div class="gate-detail">${esc(gate.detail || (unchecked ? (hasReceipt ? "This run's receipt has no check for it." : "No receipt") : ""))}</div>
       </div>`;
     }).join("");
-    const failed = state.failedRuns || [];
-    const failedRows = failed.length ? failed.map((row) => `
-      <tr>
-        <td class="mono">${esc(row.name)}</td>
-        <td>${pill(row.status)}</td>
-        <td>${pill(row.failureKind)}</td>
-        <td class="mono">${esc(row.codes)}</td>
-        <td class="reason-cell" title="${esc(row.reason)}">${esc(row.reason || "-")}</td>
-        <td><button class="btn btn-sm" data-failed-open="${esc(row.name)}">Open Log Folder</button></td>
-      </tr>`).join("") : `<tr><td colspan="6" class="empty-state">No quarantined failed runs found.</td></tr>`;
-    return `<div class="view">
-      <div class="glass-card">
-        <div class="section-head" style="justify-content:space-between;">
-          <div><h2 class="card-title">Gates G0 to G6</h2>
-          <div class="card-sub">${esc(gateLabel)}</div></div>
-          <div class="gates-head-side">
-            <div class="badge-row">
-              ${pill(`Overall: ${overall || "-"}`, badgeClass(overall))}
-              ${runStatus && runStatus !== "COMPLETED" ? pill(runStatus, badgeClass(runStatus)) : ""}
-              ${pill(`consoleValuesHeld: ${held === true ? "true" : held === false ? "false" : "-"}`, held === true ? "pass" : held === false ? "fail" : "")}
-            </div>
-            <div class="toolbar-group">
-              <button class="btn btn-sm" id="openElevatedLogs" title="Open the folder with the logs">Open Elevated Logs</button>
-              <button class="btn btn-sm" id="openZipsFolder">Open Zips Folder</button>
-            </div>
-          </div>
-        </div>
-        <div class="gates-grid">${gateCards}</div>
-        ${anyManualGate ? `<div class="gate-note" title="${esc(MANUAL_GATE_NOTE)}">${esc(MANUAL_GATE_NOTE)}</div>` : ""}
-      </div>
-      <div class="glass-card">
-        <h2 class="card-title">Failed Runs Quarantine</h2>
-        <p class="card-sub">Quarantined failed runs with crash details.</p>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Run ID</th><th>Status</th><th>Failure</th><th>TDR / Crash Codes</th><th>Reason</th><th></th></tr></thead>
-          <tbody>${failedRows}</tbody>
-        </table></div>
-      </div>
-    </div>`;
   }
 
-  function wireGates() {
-    $$("[data-failed-open]", $("#viewRoot")).forEach((btn) => {
-      btn.onclick = () => call("open_failed_folder", btn.dataset.failedOpen);
-    });
-    const elevLogs = $("#openElevatedLogs");
-    if (elevLogs) elevLogs.onclick = () => call("open_elevated_logs_folder");
-    const zips = $("#openZipsFolder");
+  /** The gates of the chosen run of the chosen build. Without a choice: of the newest run. */
+  function renderGates(kit, entries, failed) {
+    const ordered = entries.slice().sort((a, b) => b.time - a.time);
+    const names = new Map(ordered.map((entry) => [entry.build, entry.name]).reverse()); // the newest name of a build wins
+    const builds = [...new Set([...ordered.map((entry) => entry.build), ...failed.map((row) => row.build || row.name)])];
+    if (!builds.length) return `<div class="glass-card empty-state">No runs yet, so there are no gates to show.</div>`;
+    const pick = gatesPick[kit];
+    const build = builds.includes(pick.build) ? pick.build : builds[0];
+    const runs = ordered.filter((entry) => entry.build === build);
+    const run = runs.find((entry) => entry.id === pick.run) || runs[0] || null;
+    const mine = failed.filter((row) => (row.build || row.name) === build);
+    const anyManual = run && GATES.some(([, key]) => gateIsManual(key, run.gates[key]?.status));
+    const failedHtml = mine.length ? `<div class="glass-card">
+        <h2 class="card-title">Failed runs of this build</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Run ID</th><th>Status</th><th>TDR / Crash Codes</th><th>Reason</th><th></th></tr></thead>
+          <tbody>${mine.map((row) => `<tr>
+            <td class="mono">${esc(row.name)}</td><td>${pill(row.failureKind || row.status)}</td><td class="mono">${esc(row.codes)}</td>
+            <td class="reason-cell" title="${esc(row.reason)}">${esc(row.reason || "-")}</td>
+            <td><button class="btn btn-sm" data-failed-open="${esc(row.name)}">Open Log Folder</button></td></tr>`).join("")}</tbody>
+        </table></div>
+      </div>` : "";
+    return `<div class="results-filter gates-pick">
+        <label class="field-label" for="gatesBuild">Build</label>${selectHtml("gatesBuild", builds.map((value) => ({ value, label: names.get(value) || value })), build)}
+        ${runs.length ? `<label class="field-label" for="gatesRun">Run</label>${selectHtml("gatesRun", runs.map((entry) => ({ value: entry.id, label: entry.label || entry.name })), run.id)}` : ""}
+        <span class="gates-folders"><button class="btn btn-sm" id="openElevatedLogs">Open Logs Folder</button>
+        ${kit === "savegame" ? `<button class="btn btn-sm" id="openZipsFolder">Open Zips Folder</button>` : ""}</span>
+      </div>
+      ${run ? `<div class="glass-card">
+        <div class="section-head" style="justify-content:space-between;">
+          <div><h2 class="card-title">${esc(run.name)}</h2><div class="card-sub">${esc(run.label)}</div></div>
+          <div class="run-head-controls">${run.status}
+            ${pill(`Overall: ${run.overall || "-"}`, badgeClass(run.overall))}
+            ${pill(`Console settings: ${run.settings || "-"}`, badgeClass(run.settings))}
+            ${run.folder}</div>
+        </div>
+        ${run.reason}
+        <div class="gates-grid">${gateCards(run.gates)}</div>
+        ${anyManual ? `<div class="gate-note">${esc(MANUAL_GATE_NOTE)}</div>` : ""}
+        ${run.findings.length ? `<div class="sub-heading">Log check</div><div class="kv-list">${run.findings.map((finding) => `<div class="kv"><span class="k">${esc(finding.what)}</span><span class="v">${esc(finding.evidence)}</span></div>`).join("")}</div>` : ""}
+      </div>` : ""}
+      ${failedHtml}`;
+  }
+
+  function wireGates(root) {
+    const kit = resultsTab === "freecam" ? "freecam" : "savegame";
+    const build = $("#gatesBuild", root);
+    if (build) build.onchange = () => { gatesPick[kit] = { build: build.value, run: null }; rerenderResults("#gatesBuild"); };
+    const run = $("#gatesRun", root);
+    if (run) run.onchange = () => { gatesPick[kit] = { build: build.value, run: run.value }; rerenderResults("#gatesRun"); };
+    const logs = $("#openElevatedLogs", root);
+    if (logs) logs.onclick = () => call("open_elevated_logs_folder");
+    const zips = $("#openZipsFolder", root);
     if (zips) zips.onclick = () => call("open_kit_zips_folder");
+  }
+
+  /** Opens the gates of the run whose row is open, else keeps the last choice. */
+  function chooseOpenRun() {
+    const flight = (freecam?.history || []).find((one) => flightRowId(one) === selectedRunId);
+    const run = resultRuns().find((one) => one.id === selectedRunId);
+    const failed = (state.failedRuns || []).find((row, index) => failedRunRowId(row, index) === selectedRunId);
+    const entry = resultsTab === "freecam" ? flight && flightGates(flight) : run ? kitGates(run) : failed && { build: failed.build || failed.name, id: null };
+    if (entry) gatesPick[resultsTab] = { build: entry.build, run: entry.id };
   }
 
   function updateCardHtml() {
@@ -3075,6 +3150,82 @@
       install.classList.toggle("hidden", !updateState.available);
       install.disabled = updateState.busy || Boolean(state.live && state.live.running);
     }
+  }
+
+  // ------------------------------------------------------------------ command line and AI assistants
+  const CLI_COMMANDS = [
+    ["info", "The active kit and track, the active run, and how much is in Meridian"],
+    ["builds", "All builds with their slugs"],
+    ["queue", "The builds in the queue, with kit and status"],
+    ["tracks", "Tracks and routes for Freecam"],
+    ["runs --limit 20", "Past runs with FPS, gates and run IDs. --build <slug> for one build"],
+    ["status --run-id <id>", "State and result of a run. Without an ID: of the active one"],
+    ["parity --run-id <id>", "The gates of a run in detail"],
+    ["flight run --build <slug> --console series-s", "Fly Freecam. This starts the game"],
+    ["kit run --build <slug>", "Run the whole Activity Kit. This starts the game and can take hours"],
+    ["verify --zip <file>", "Check a results ZIP from anyone"],
+    ["cache clean --dry-run", "Show what old shader caches take. Without --dry-run they are deleted"],
+  ];
+
+  const codeRow = (text, note = "") => `<div class="code-row"><div><code>${esc(text)}</code>${note ? `<div class="desc">${esc(note)}</div>` : ""}</div>
+      <button class="btn btn-sm" type="button" data-copy="${esc(text)}">Copy</button></div>`;
+
+  function renderTools() {
+    const s = state.settings || {};
+    const windows = !/linux/i.test(String(state.project?.platform || ""));
+    const suffix = windows ? ".exe" : "";
+    const cli = cleanPath(s.cliPath || "");
+    const mcp = cleanPath(s.mcpPath || "");
+    const folder = windows ? "C:\\Path\\To\\" : "/path/to/";
+    const server = mcp || `${folder}meridian-mcp${suffix}`;
+    // The server finds meridian-cli in its own folder.
+    const args = mcp ? [] : ["--cli", cli || `${folder}meridian-cli${suffix}`];
+    const line = [server, ...args].map((part) => (part.startsWith("--") ? part : `"${part}"`)).join(" ");
+    const other = JSON.stringify({ mcpServers: { meridian: { command: server, ...(args.length ? { args } : {}) } } }, null, 2);
+    const on = s.mcp_flights === true;
+    return `<div class="view"><div class="settings-grid">
+        <div class="glass-card">
+          <h2 class="card-title">Command line</h2>
+          <p class="card-sub">meridian-cli uses the same builds, queue and results as this window. Add <code>--json</code> for scripts.</p>
+          ${cli ? codeRow(windows ? `cd "${cli.replace(/[\\/][^\\/]*$/, "")}"` : cli, windows ? "First go to Meridian's folder in PowerShell. Then use the commands below." : "The program")
+            : `<div class="inline-notice">meridian-cli${suffix} is not in Meridian's folder. It comes with the release ZIP.</div>`}
+          ${CLI_COMMANDS.map(([command, note]) => codeRow(`${windows ? ".\\" : "./"}meridian-cli ${command}`, note)).join("")}
+        </div>
+        <div class="glass-card">
+          <h2 class="card-title">AI assistants (MCP)</h2>
+          <p class="card-sub">Once it is set up, ask your assistant in your own words, such as "fly LarpRTX on Series S and tell me the result".</p>
+          <div class="setting-row">
+            <div class="label-col">
+              <div class="label"><label for="settingsMcpFlights">Let AI assistants start runs</label></div>
+              <div class="desc">Off by default. For the separate program meridian-mcp. It can start Freecam flights and Activity Kit runs, which start the game on this PC. Reading states and results works without this.</div>
+            </div>
+            <input type="checkbox" id="settingsMcpFlights" ${s.mcp_flights === true ? "checked" : ""}
+                   style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;" />
+          </div>
+          <div class="sub-heading">1. Get the server</div>
+          ${mcp ? `<div class="desc">meridian-mcp is in Meridian's folder. ${pill("Ready", "pass")}</div>`
+            : `<div class="desc">meridian-mcp is a separate program and not in the release ZIP. Build it once from github.com/ERROR890/meridian-mcp, then copy it to Meridian's folder.</div>`}
+          <div class="sub-heading">2. Add it to your assistant</div>
+          ${codeRow(`claude mcp add --scope user meridian -- ${line}`, "Claude Code")}
+          ${codeRow(`opencode mcp add --global meridian -- ${line}`, "OpenCode")}
+          ${codeRow(other, "Other assistants: put this into their MCP settings")}
+          <div class="sub-heading">3. Allow runs</div>
+          <div class="desc">${on ? "On. Your assistant may start runs." : "Off. Your assistant can only read. Turn on the switch above to let it start runs."}</div>
+        </div>
+      </div></div>`;
+  }
+
+  function wireTools() {
+    const root = $("#viewRoot");
+    $$("[data-copy]", root).forEach((btn) => {
+      btn.onclick = async () => toast(await copyText(btn.dataset.copy) ? "Copied" : "Could not copy. Select the text instead.");
+    });
+    const mcpFlights = $("#settingsMcpFlights");
+    if (mcpFlights) mcpFlights.onchange = async () => {
+      const result = await call("set_mcp_flights", mcpFlights.checked);
+      if (!(result && result.ok)) mcpFlights.checked = !mcpFlights.checked;
+      else renderView();
+    };
   }
 
   function renderSettings() {
@@ -3146,12 +3297,9 @@
                    style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;" />
           </div>
           <div class="setting-row">
-            <div class="label-col">
-              <div class="label"><label for="settingsMcpFlights">Let AI assistants start runs</label></div>
-              <div class="desc">Off by default. For the separate program meridian-mcp. It can start Freecam flights and Activity Kit runs, which start the game on this PC. Reading states and results works without this.</div>
-            </div>
-            <input type="checkbox" id="settingsMcpFlights" ${s.mcp_flights === true ? "checked" : ""}
-                   style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;" />
+            <div class="label-col"><div class="label"><label for="memoryTimings">Memory timings</label></div>
+              <div class="desc">Optional, such as 30-38-38-96 1T. Windows does not tell programs the timings, so type them from your BIOS or ZenTimings. New results name them. Memory speed, GPU power limit and clocks are read automatically.</div></div>
+            <input class="setting-input timings-input" id="memoryTimings" maxlength="60" value="${esc(s.memory_timings || "")}" placeholder="Not set">
           </div>
           <div class="setting-row">
             <div class="label-col"><div class="label">Active Kit</div></div>
@@ -3254,17 +3402,14 @@
       };
       blurSlider.onchange = () => call("save_settings", { background_blur: Number(blurSlider.value) });
     }
+    const timings = $("#memoryTimings");
+    if (timings) timings.onchange = () => call("save_settings", { memory_timings: timings.value });
     const themesBtn = $("#settingsOpenThemes");
     if (themesBtn) themesBtn.onclick = () => call("open_themes_folder");
     const telemetry = $("#settingsTelemetryEnabled");
     if (telemetry) telemetry.onchange = async () => {
       const result = await call("set_telemetry_enabled", telemetry.checked);
       if (!(result && result.ok)) telemetry.checked = !telemetry.checked;
-    };
-    const mcpFlights = $("#settingsMcpFlights");
-    if (mcpFlights) mcpFlights.onchange = async () => {
-      const result = await call("set_mcp_flights", mcpFlights.checked);
-      if (!(result && result.ok)) mcpFlights.checked = !mcpFlights.checked;
     };
     const betaUpdates = $("#settingsBetaUpdates");
     if (betaUpdates) betaUpdates.onchange = async () => {
@@ -3391,7 +3536,7 @@
       html = renderResults(); root.innerHTML = html; wireResults();
       if (renderedView !== "results") { renderedView = "results"; loadFreecam(); }
     }
-    else if (current === "gates") { html = renderGates(); root.innerHTML = html; wireGates(); }
+    else if (current === "tools") { root.innerHTML = renderTools(); wireTools(); }
     else { html = renderSettings(); root.innerHTML = html; wireSettings(); }
     root.scrollTop = scrollTop;
     const rankWrap = rankLeft ? $(".rank-wrap", root) : null;
@@ -3494,7 +3639,8 @@
   }
 
   window.previewShowView = (view) => {
-    current = view;
+    if (view === "gates" || view === "results") resultsMode = view === "gates" ? "gates" : "runs";
+    current = view === "gates" ? "results" : view;
     updateNav();
     updateTopbar();
     renderView();

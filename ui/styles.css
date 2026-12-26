@@ -1326,6 +1326,14 @@ html, body { background-color: #070a0f !important; }
 .outcome-reason .k { color: var(--muted); }
 .results-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
 .results-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.code-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06)); }
+.code-row > div { min-width: 0; }
+.code-row code { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.code-row .desc, .settings-grid .glass-card > .desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.timings-input { width: 190px; flex: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-ctrl); background: var(--field, rgba(9, 13, 22, 0.62)); color: var(--text); font-family: var(--mono); font-size: 12px; }
+.gates-pick .select-wrap { flex: 0 1 320px; min-width: 0; }
+.gates-pick select { width: 100%; text-overflow: ellipsis; }
+.gates-folders { display: flex; gap: 6px; margin-left: auto; }
 .results-search {
   flex: 0 1 240px; min-width: 140px; padding: 7px 10px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: var(--radius-ctrl);
   background: rgba(9, 13, 22, 0.62); color: var(--text); font-size: 12.5px;

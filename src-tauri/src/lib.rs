@@ -1067,6 +1067,12 @@ fn telemetry_enabled(state: &Value) -> bool {
     state.get("telemetry_enabled").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
+/// The full path of a program in Meridian's own folder, or an empty text when it is not there.
+fn tool_beside(name: &str) -> String {
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))))
+        .filter(|path| path.is_file()).map(|path| display_path(&path)).unwrap_or_default()
+}
+
 /// If meridian-mcp may start flights and kit runs. Off until the user turns it on.
 fn mcp_flights_allowed(state: &Value) -> bool {
     state["mcp_flights"] == true
@@ -2916,6 +2922,9 @@ fn summary_results_screen(data: &ResultZip, stem: &str, preset: &str) -> Value {
     if let Some(mb) = vram_mb { spec.insert("GPU Memory (MB)".to_string(), json!(mb.round() as i64)); }
     put_text(&mut spec, "GPU Driver Version", &gpu_driver);
     put_text(&mut spec, "GPU Power Limit", &hw_meta::power_label(&recorded_hw).unwrap_or_default());
+    put_text(&mut spec, "Memory Speed", &recorded_hw.ram_speed_mts.map(|speed| format!("{speed} MT/s")).unwrap_or_default());
+    put_text(&mut spec, "Memory Modules", recorded_hw.ram_modules.as_deref().unwrap_or(""));
+    put_text(&mut spec, "Memory Timings (typed by the user)", recorded_hw.memory_timings.as_deref().unwrap_or(""));
     put_text(&mut spec, "System Manufacturer", recorded_hw.system_manufacturer.as_deref().unwrap_or(""));
     put_text(&mut spec, "System Model", recorded_hw.system_model.as_deref().unwrap_or(""));
     put_text(&mut spec, "CPU Model", &json_text(data.pc_info.get("cpu")));
@@ -3018,7 +3027,7 @@ fn merge_recorded_hw_spec(screen: &mut serde_json::Map<String, Value>, synthesiz
     let Some(synth_spec) = synthesized.get("systemSpecification").and_then(|v| v.as_object()) else { return; };
     let spec = screen.entry("systemSpecification".to_string()).or_insert_with(|| json!({}));
     let Some(spec) = spec.as_object_mut() else { return; };
-    for key in ["GPU Power Limit", "System Manufacturer", "System Model"] {
+    for key in ["GPU Power Limit", "Memory Speed", "Memory Modules", "Memory Timings (typed by the user)", "System Manufacturer", "System Model"] {
         let missing = spec.get(key).map(|v| v.is_null()).unwrap_or(true);
         if missing {
             if let Some(value) = synth_spec.get(key).filter(|v| !v.is_null()) {
@@ -3355,6 +3364,9 @@ fn settings_data(state: &Value, project: &Value) -> Value {
         "diskGuardMinFreeGb": RUN_MIN_FREE_GB,
         "telemetry_enabled": telemetry_enabled(state),
         "mcp_flights": mcp_flights_allowed(state),
+        "memory_timings": state["memory_timings"].as_str().unwrap_or(""),
+        "cliPath": tool_beside("meridian-cli"),
+        "mcpPath": tool_beside("meridian-mcp"),
         "beta_updates": beta_updates_enabled(state),
         "animate_launcher": true,
         "update_channel": if beta_updates_enabled(state) { "beta" } else { "stable" },
@@ -3708,6 +3720,8 @@ fn save_project_settings(payload: Value, state: State<'_, AppState>) -> Result<V
                     ok_msg = format!("Run disk guard: {:.0} GB", limit);
                 }
                 "telemetry_enabled" => {}
+                // Of the PC, so for all projects.
+                "memory_timings" => st["memory_timings"] = json!(value.as_str().and_then(hw_meta::clean_timings).unwrap_or_default()),
                 _ => {
                     st["projects"][idx][key.as_str()] = value.clone();
                 }
@@ -5895,7 +5909,12 @@ fn zip_archive_ready(path: &Path) -> bool {
     }
 }
 
-/// Adds hw-meta.json (GPU power limits, system maker and model) to a finished results ZIP.
+/// What a run was measured on: the graphics card's power limit now, the memory, and the timings the user typed.
+pub(crate) fn run_hardware(state: &Value) -> hw_meta::HwMeta {
+    hw_meta::HwMeta { memory_timings: state["memory_timings"].as_str().and_then(hw_meta::clean_timings), ..hw_meta::now() }
+}
+
+/// Adds hw-meta.json (GPU power limits, memory, system maker and model) to a finished results ZIP.
 /// Works on a copy that replaces the ZIP only once written, so a failure leaves it untouched.
 /// Returns Ok(false) when the ZIP already has one.
 fn append_hw_meta(zip_path: &Path) -> Result<bool, String> {
@@ -5908,7 +5927,7 @@ fn append_hw_meta(zip_path: &Path) -> Result<bool, String> {
         });
         if present { return Ok(false); }
     }
-    let json = serde_json::to_vec_pretty(&hw_meta::cached()).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&run_hardware(&read_state())).map_err(|e| e.to_string())?;
     let tmp = PathBuf::from(format!("{}.hwmeta.tmp", zip_path.to_string_lossy()));
     fs::copy(zip_path, &tmp).map_err(|e| e.to_string())?;
     let written = (|| -> Result<(), String> {
@@ -7253,6 +7272,7 @@ fn preview_driver(window: tauri::WebviewWindow, dir: PathBuf) {
             ("queue", "nova-blue", "02_queue.png"),
             ("results", "nova-blue", "03_results.png"),
             ("gates", "nova-blue", "04_gates_logs.png"),
+            ("tools", "nova-blue", "05_cli_mcp.png"),
             ("settings", "nova-blue", "06_settings.png"),
             ("benchmarks", "blue-pink", "07_benchmarks_luna.png"),
             ("benchmarks", "orchid", "08_benchmarks_orchid.png"),

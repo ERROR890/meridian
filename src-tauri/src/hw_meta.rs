@@ -1,4 +1,4 @@
-//! GPU power limit and system model collection for run metadata.
+//! GPU power limit, memory and system model collection for run metadata.
 //! Every probe is best effort and never panics or stalls past the command timeout.
 
 use std::env;
@@ -19,7 +19,8 @@ const NVIDIA_QUERY: &str =
     "--query-gpu=name,power.limit,enforced.power.limit,power.default_limit,power.max_limit";
 const NVIDIA_FORMAT: &str = "--format=csv,noheader,nounits";
 const WMI_COMMAND: &str =
-    "Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model | ConvertTo-Json -Compress";
+    "$sticks = @(Get-CimInstance Win32_PhysicalMemory | Select-Object Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed); \
+     Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,@{n='Memory';e={$sticks}} | ConvertTo-Json -Compress -Depth 4";
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct HwMeta {
@@ -30,6 +31,15 @@ pub struct HwMeta {
     pub gpu_power_max_w: Option<f64>,
     pub system_manufacturer: Option<String>,
     pub system_model: Option<String>,
+    /// The speed the memory runs at, in MT/s. It is above the standard one with XMP or EXPO, or tuned by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_speed_mts: Option<u32>,
+    /// Such as "2 x 16 GB CORSAIR CMT32GX5M2X6200C36". Never a serial number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_modules: Option<String>,
+    /// As the user typed them in Settings: Windows tells no program the timings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_timings: Option<String>,
 }
 
 fn search_path_for(dir_var: &OsStr) -> Option<PathBuf> {
@@ -284,6 +294,36 @@ fn probe_system(meta: &mut HwMeta) {
     let (manufacturer, model) = parse_computer_system_json(&output);
     meta.system_manufacturer = manufacturer;
     meta.system_model = model;
+    (meta.ram_speed_mts, meta.ram_modules) = parse_memory_json(&output);
+}
+
+/// The speed and the modules from the same answer. The slowest module sets the speed of all.
+fn parse_memory_json(json: &str) -> (Option<u32>, Option<String>) {
+    let parsed: Value = serde_json::from_str(json.trim()).unwrap_or(Value::Null);
+    let sticks: Vec<&Value> = match &parsed["Memory"] {
+        Value::Array(sticks) => sticks.iter().collect(),
+        one @ Value::Object(_) => vec![one],
+        _ => return (None, None),
+    };
+    let speed = sticks.iter().filter_map(|stick| stick["ConfiguredClockSpeed"].as_u64()).filter(|speed| *speed > 0).min();
+    let mut kinds: Vec<(String, usize)> = Vec::new();
+    for stick in sticks {
+        let gb = stick["Capacity"].as_u64().unwrap_or(0) >> 30;
+        if gb == 0 { continue; }
+        let names = ["Manufacturer", "PartNumber"].iter().filter_map(|key| stick[*key].as_str()).map(str::trim)
+            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("unknown"));
+        let kind = std::iter::once(format!("{gb} GB")).chain(names.map(str::to_string)).collect::<Vec<_>>().join(" ");
+        match kinds.iter_mut().find(|(known, _)| *known == kind) { Some((_, count)) => *count += 1, None => kinds.push((kind, 1)) }
+    }
+    let modules = kinds.iter().map(|(kind, count)| format!("{count} x {kind}")).collect::<Vec<_>>().join("; ");
+    (speed.and_then(|speed| u32::try_from(speed).ok()), (!modules.is_empty()).then_some(modules))
+}
+
+/// Timings that a person typed, such as "30-38-38-96 1T": only what timings are made of, and short.
+pub fn clean_timings(typed: &str) -> Option<String> {
+    let kept: String = typed.chars().filter(|c| c.is_ascii_alphanumeric() || " -/.,:".contains(*c)).take(60).collect();
+    let kept = kept.trim();
+    kept.contains(|c: char| c.is_ascii_digit()).then(|| kept.to_string())
 }
 
 /// Run both probes. Any failure leaves the affected fields as None.
@@ -302,6 +342,13 @@ fn cache_cell() -> &'static OnceLock<HwMeta> {
 /// Probe once per process and return a clone of the cached result.
 pub fn cached() -> HwMeta {
     cache_cell().get_or_init(probe).clone()
+}
+
+/// The cached system with the power limit of this moment: a tuning program can change it between two runs.
+pub fn now() -> HwMeta {
+    let mut meta = cached();
+    probe_gpu(&mut meta);
+    meta
 }
 
 /// Fill the cache on a background thread.
@@ -467,6 +514,26 @@ mod tests {
     }
 
     #[test]
+    fn memory_is_named_without_serial_numbers() {
+        let stick = r#"{"Manufacturer":"CORSAIR","PartNumber":"CMT32GX5M2X6200C36 ","Capacity":17179869184,"ConfiguredClockSpeed":6000}"#;
+        let (speed, modules) = parse_memory_json(&format!(r#"{{"Manufacturer":"Maker","Model":"X","Memory":[{stick},{stick}]}}"#));
+        assert_eq!((speed, modules.as_deref()), (Some(6000), Some("2 x 16 GB CORSAIR CMT32GX5M2X6200C36")));
+        let (speed, modules) = parse_memory_json(&format!(r#"{{"Memory":{stick}}}"#));
+        assert_eq!((speed, modules.as_deref()), (Some(6000), Some("1 x 16 GB CORSAIR CMT32GX5M2X6200C36")));
+        let mixed = r#"{"Memory":[{"Manufacturer":"Unknown","Capacity":8589934592,"ConfiguredClockSpeed":3600},{"Capacity":17179869184,"ConfiguredClockSpeed":3200}]}"#;
+        assert_eq!(parse_memory_json(mixed), (Some(3200), Some("1 x 8 GB; 1 x 16 GB".into())));
+        for none in ["", "[]", r#"{"Memory":null}"#, r#"{"Memory":[]}"#] { assert_eq!(parse_memory_json(none), (None, None), "{none}"); }
+    }
+
+    #[test]
+    fn typed_timings_are_kept_short_and_plain() {
+        assert_eq!(clean_timings(" 30-38-38-96 1T ").as_deref(), Some("30-38-38-96 1T"));
+        assert_eq!(clean_timings("<b>CL30</b>").as_deref(), Some("bCL30/b"));
+        assert_eq!(clean_timings(&"30-".repeat(50)).unwrap().len(), 60);
+        assert!(clean_timings("").is_none() && clean_timings("tuned").is_none());
+    }
+
+    #[test]
     fn hw_meta_json_uses_snake_case_names() {
         let meta = HwMeta {
             gpu_name: Some("GPU".to_string()),
@@ -476,6 +543,7 @@ mod tests {
             gpu_power_max_w: Some(140.0),
             system_manufacturer: Some("Maker".to_string()),
             system_model: Some("Model X".to_string()),
+            ..Default::default()
         };
         let value = serde_json::to_value(&meta).expect("serialize");
         let object = value.as_object().expect("object");
