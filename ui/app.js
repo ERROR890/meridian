@@ -1009,7 +1009,7 @@
           <button class="icon-btn" data-build-open="${slug}" ${card.folder ? `title="Open Folder: ${esc(card.folder)}" aria-label="Open Folder"` : `disabled title="Build folder not created yet" aria-label="Build folder not created yet" aria-disabled="true"`}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Zm2 3v9h14V9H5Z"/></svg>
           </button>
-          <button class="btn btn-sm btn-danger row-delete" data-build-delete="${slug}" title="Removes the build from Meridian's list. Its files stay on this PC.">Remove from Meridian</button>
+          <button class="btn btn-sm btn-danger row-delete" data-build-delete="${slug}" title="Removes the build and deletes its files in the build folder. Results stay.">Remove from Meridian</button>
         </div></td>
       </tr>`;
     }).join("");
@@ -1206,9 +1206,11 @@
         const confirmLines = [
           `Remove "${name}" from Meridian?`,
           "",
-          "Only the list entry goes away. The build's files stay on this PC",
+          `This deletes its source, build and shader caches in Meridian's build folder. It cannot be undone, and changes you made to the source there are lost.`,
+          "",
+          "Results stay. A program you added from another folder stays too.",
         ];
-        if (folder) confirmLines.push("", `Folder: ${folder}`);
+        if (folder) confirmLines.push("", `Program: ${folder}`);
         if (!window.confirm(confirmLines.join("\n"))) return;
         const result = await call("delete_build", slug);
         if (result && result.ok) {

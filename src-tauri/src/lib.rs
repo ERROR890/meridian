@@ -4043,7 +4043,14 @@ fn remove_queue_item(id: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn delete_build(slug: String) -> Result<Value, String> {
+async fn delete_build(slug: String, state: State<'_, AppState>) -> Result<Value, String> {
+    // A run or a build may use the files.
+    let held = match cache_clean::hold(&state) { Ok(held) => held, Err(message) => return Ok(json!({"ok": false, "message": message})) };
+    // Builds have several GB, which would freeze the window.
+    tokio::task::spawn_blocking(move || { let _held = held; remove_build(&slug) }).await.map_err(|err| err.to_string())?
+}
+
+fn remove_build(slug: &str) -> Result<Value, String> {
     let slug = slug.trim();
     if slug.is_empty() { return Ok(json!({"ok": false, "message": "Select a build first."})); }
     let is_it = |id: &str| id.trim().eq_ignore_ascii_case(slug);
@@ -4071,7 +4078,7 @@ fn delete_build(slug: String) -> Result<Value, String> {
             _ => {}
         }
     }
-    // Its files stay, so without this mark the list would find it again.
+    // Files can be left, so without this mark the list would find it again.
     if listed && !is_deleted_build(project, slug) {
         if !project["deleted_builds"].is_array() {
             project["deleted_builds"] = json!([]);
@@ -4086,42 +4093,12 @@ fn delete_build(slug: String) -> Result<Value, String> {
     if !found {
         return Ok(json!({"ok": false, "message": format!("There is no build named {slug} in this project.")}));
     }
-    // Delete Meridian-managed build directories and shader caches for this slug.
-    // Saved benchmark results and user-imported folders outside `work` are never touched.
-    if !work.as_os_str().is_empty() {
-        for suffix in ["-src", "-src.tmp", "-run"] {
-            let dir = work.join(format!("{slug}{suffix}"));
-            if dir.exists() {
-                let _ = fs::remove_dir_all(&dir);
-            }
-        }
-        if let Ok(entries) = fs::read_dir(&work) {
-            let broken_prefix = format!("{slug}-src.broken-").to_ascii_lowercase();
-            for entry in entries.flatten() {
-                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if fname.starts_with(&broken_prefix) {
-                    let _ = fs::remove_dir_all(entry.path());
-                }
-            }
-        }
-        let info = work.join("build-info").join(format!("{slug}.json"));
-        if info.is_file() {
-            let _ = fs::remove_file(&info);
-        }
-        let cache_root = work.join("freecam").join("cache");
-        if let Ok(entries) = fs::read_dir(&cache_root) {
-            let cache_prefix = format!("{slug}-").to_ascii_lowercase();
-            let exact = slug.to_ascii_lowercase();
-            for entry in entries.flatten() {
-                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if fname == exact || fname.starts_with(&cache_prefix) {
-                    let _ = fs::remove_dir_all(entry.path());
-                }
-            }
-        }
-    }
+    // First the list: when it cannot be written, no file goes.
     write_state(&st)?;
-    Ok(json!({"ok": true, "message": format!("Removed {} and deleted its build files and shader caches.", name)}))
+    let left = cache_clean::delete_build_files(&st, &work, slug);
+    let message = if left.is_empty() { format!("Removed {name} with its build files and shader caches.") }
+        else { format!("Removed {name}. These could not be deleted or are in use by another build: {}.", left.join(", ")) };
+    Ok(json!({"ok": true, "message": message}))
 }
 
 /// Removes the builds `is_it` picks from a kit's catalog. Comments and all other lines stay as they are.
