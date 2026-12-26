@@ -1,11 +1,11 @@
 {
-  "version": "0.4.0-beta",
-  "notes": "Meridian 0.4.0-beta",
-  "pub_date": "2026-12-26T05:26:26Z",
+  "version": "0.4.0-rc1",
+  "notes": "Meridian 0.4.0-rc1",
+  "pub_date": "2026-12-26T16:48:26Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUb1N5VEZXS2NkbEdKNHpYak1aeWd3TU1oNnJ2SGpUYzNnVWo2RnFNQ3YyZEZmZDV6Z1d4Q1ZRaXJlL3dhRXFiTDRWdzgyRFROQzlyamNmMWJ2VnhWaDlIQkIrYnBsV0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjYyNzE2CWZpbGU6TWVyaWRpYW4tMC40LjAtYmV0YS11cGRhdGUtd2luLXg2NC56aXAJdmVyc2lvbjowLjQuMC1iZXRhCml5d29kaXNVdDBXYlpKV3RaUzM2dVNZdUtpV2FvQVdaRmNTRjQ4eHhvM1ZHaGo0dmhSNDBpbHNJVmt0bENER0RabThMdmVpbFp6VllYd1cwUUYvT0RRPT0K",
-      "url": "https://github.com/ERROR890/meridian/releases/download/v0.4.0-beta/Meridian-0.4.0-beta-update-win-x64.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSazE1WjVkOHdUNXlQTG44TUhlSjNZNWJudHBZajRLR3BrRlFZbmd6SmgvM1pRT25DVlNYVXJyWm5lMFVsUHUrMVBtcnFHdmgyTUpMVWJTUHhBVGszWFlqWnRmS1V3MXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzAzNjY2CWZpbGU6TWVyaWRpYW4tMC40LjAtcmMxLXVwZGF0ZS13aW4teDY0LnppcAl2ZXJzaW9uOjAuNC4wLXJjMQpzK0ZtbGF0Ukd3YkltZXBFWjJONHh6Mkk4bUJHcFd0eUhYbDJJbVZvTVhsQ1Q5UGZCYXAwaXpMN0JOemR4cnFoZGd0aUozbmFLcGRLNjBFRDVKTHpDZz09Cg==",
+      "url": "https://github.com/ERROR890/meridian/releases/download/v0.4.0-rc1/Meridian-0.4.0-rc1-update-win-x64.zip"
     }
   }
 }
