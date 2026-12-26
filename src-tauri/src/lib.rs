@@ -37,6 +37,8 @@ mod kit_runner;
 mod memguard;
 mod nv_heap;
 mod outcome;
+#[cfg(target_os = "linux")]
+mod linux_setup;
 mod pc_info;
 mod preflight;
 mod quality;
@@ -7297,7 +7299,7 @@ async fn pc_spec() -> Value {
 #[tauri::command]
 async fn capture_readiness() -> Value {
     #[cfg(target_os = "linux")]
-    return tokio::task::spawn_blocking(pc_info::linux_readiness).await.unwrap_or(Value::Null);
+    return tokio::task::spawn_blocking(linux_setup::readiness).await.unwrap_or(Value::Null);
     #[cfg(not(target_os = "linux"))]
     {
         let state = read_state();

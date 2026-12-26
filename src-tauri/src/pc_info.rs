@@ -136,11 +136,6 @@ pub(crate) fn pc_spec_sync() -> Value {
     spec_of(&base())
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) fn linux_readiness() -> Value {
-    linux::readiness()
-}
-
 fn spec_of(base: &Base) -> Value {
     let mut spec = serde_json::Map::new();
     let mut put = |key: &str, value: &str| if !value.is_empty() { spec.insert(key.to_string(), value.into()); };
@@ -164,6 +159,8 @@ fn probe() -> Base {
 }
 
 #[cfg(any(target_os = "linux", test))]
+// With its path, because meridian-audit takes this file into its own folder.
+#[path = "pc_info/linux.rs"]
 mod linux;
 
 #[cfg_attr(target_os = "linux", allow(dead_code))]

@@ -26,6 +26,11 @@ use console::PRESENTMON_SHA256;
 mod freecam {
     pub use crate::console::{Console, TRACK};
 }
+/// This program is never in an AppImage.
+#[cfg(not(windows))]
+mod appimage {
+    pub fn as_host(command: &mut std::process::Command) -> &mut std::process::Command { command }
+}
 const KIT_DIR: &str = "activity-kit";
 /// Only the app has a kit beside it.
 fn find_bundled_assets_root(_project: &serde_json::Value) -> Option<std::path::PathBuf> {
