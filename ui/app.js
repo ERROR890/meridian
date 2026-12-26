@@ -41,7 +41,8 @@
 
   let lastFailure = null; // the last failed run: reason, build, scene, kit, its log and the banner text
   let runScene = ""; // the pass that runs now
-  let pcSpec = {}; // this PC's hardware, once Windows has answered
+  let pcSpec = {};
+  let capture = null;
   const reportLog = []; // more lines than the console shows, for "Report Issue"
 
   function pushLiveLog(text) {
@@ -53,6 +54,8 @@
     if (reportLog.length > 5000) reportLog.splice(0, reportLog.length - 5000);
     const el = $("#liveConsole");
     if (el) {
+      $("#benchChecklist")?.remove();
+      el.classList.remove("hidden");
       el.textContent = liveLogLines.join("\n");
       el.scrollTop = el.scrollHeight;
     }
@@ -424,6 +427,7 @@
       live_status: async () => await tauriInvoke("get_live_status"),
       export_results_png: async (path = "") => await tauriInvoke("export_results_png", { path: path || null }),
       zip_flight: async (dir) => await tauriInvoke("zip_flight", { dir }),
+      flight_frames: async (dir) => await tauriInvoke("flight_frames", { dir }),
       open_result_zip: async (path) => await tauriInvoke("open_result_zip", { path }),
       open_result_zip_folder: async (path) => await tauriInvoke("open_result_zip_folder", { path }),
       set_background_image: async (path) => await tauriInvoke("set_background_image", { path }),
@@ -723,16 +727,8 @@
   }
 
   function hardwareSpec() {
-    if (Object.keys(pcSpec).length) return pcSpec;
-    const results = (state && state.results) || {};
-    const direct = results.screen && results.screen.systemSpecification;
-    if (direct && Object.keys(direct).length) return direct;
-    const runs = Array.isArray(results.runs) ? results.runs : [];
-    for (const run of runs) {
-      const spec = run && run.screen && run.screen.systemSpecification;
-      if (spec && Object.keys(spec).length) return spec;
-    }
-    return {};
+    // Imported results can belong to another PC.
+    return pcSpec;
   }
 
   function renderHardwareStrip() {
@@ -745,13 +741,13 @@
     const gpu = gpuName ? `${gpuName}${gpuMemory}` : "Unavailable";
     const memGb = Number(spec["System Memory (GB)"]);
     const memory = Number.isFinite(memGb) && memGb > 0 ? `${Math.round(memGb)} GB` : "Unavailable";
-    const osName = spec["OS Name"] || spec["OS Version"] || "Windows";
+    const osName = spec["OS Name"] || spec["OS Version"] || ({ linux: "Linux", windows: "Windows" }[state?.project?.platform] || "Unavailable");
     const cards = [["PROCESSOR", cpu], ["GRAPHICS", gpu], ["MEMORY", memory], ["OS", osName]];
     return `<div class="hardware-strip">${cards.map(([label, value]) =>
       `<div class="hardware-card" title="${esc(value)}"><div class="hardware-label">${label}</div><div class="hardware-value">${esc(value)}</div></div>`).join("")}</div>`;
   }
 
-  const FREECAM_KIT_DESC = "Meridian flies the camera along the same track for every build, at Series S settings. You can choose Series X on the Freecam page. Results are kept separate from kit results.";
+  const FREECAM_KIT_DESC = "Fly the same route for every build. Freecam results are separate from Activity Kit results.";
   const ACTIVITY_KIT_DESC = "Plays from save games with scripted input: warm-ups 180 s, then prologue, open world, open world with ray tracing at its lowest, and city, 300 s each.";
 
   function kitDescription(label) {
@@ -801,12 +797,50 @@
         <div class="run-setup-select">${selectHtml("runSetupKit", kitSelectOptions, selected)}</div>
         ${scriptedNote}
       </div>
-      <div class="run-setup-desc">${esc(kitDescription(selected))}</div>
+      <label class="field-label run-setup-label" for="benchConsole">Queue console</label>
+      <div class="run-setup-select">${selectHtml("benchConsole", [
+        { value: "", label: selectedKey === "freecam" ? "Default (Series S)" : "Kit defaults" },
+        ...FREECAM_CONSOLES.slice(0, 2)
+      ], project.benchmarkConsole || "")}</div>
+      <div class="run-setup-desc" id="benchConsoleHint">${esc(consoleHint(project.benchmarkConsole, selected))}</div>
       <button class="btn btn-sm" id="openKitSettings">Open kit settings</button>
+      <div class="bench-build-group">
       <label class="field-label run-setup-label" for="runSetupBuild">Build</label>
       ${buildPicker}
       <button class="btn btn-sm btn-primary" id="benchBuildSelected" ${!selectedCard || buildBlocked ? "disabled" : ""} title="${esc(buildTitle)}">Build</button>
+      </div>
     </div>`;
+  }
+
+  function consoleHint(value, kit) {
+    if (value === "series-x") return "All queued runs use Series X. 16 GB VRAM recommended. With 12 GB or less the game can crash.";
+    if (value === "series-s") return "All queued runs use Series S. 12 GB VRAM recommended.";
+    return kitDescription(kit);
+  }
+
+  function setupChecklist() {
+    const rows = [];
+    const row = (ok, name, detail) => rows.push(`<li><span class="setup-mark">${ok ? "✓" : "○"}</span><div><strong>${esc(name)}</strong><div>${esc(detail)}</div></div></li>`);
+    const project = state.project || {};
+    row(capture?.gameReady, "Game executable", !capture ? "Checking game path…" : capture.gameReady ? (project.game || "Found in the kit configuration.") : "Check the game path in Settings.");
+    const card = selectedBenchBuild();
+    row(card && !card.blocked && buildHasExe(card), "Build", card ? `${card.name || card.slug} · ${buildStatusFor(card)}` : "Add a build to get started.");
+    if (project.platform === "linux") {
+      row(capture?.proton, "Proton", capture?.proton ? "Proton found." : capture?.multiple ? "Select one Proton version in config.linux.json." : capture ? "Check the Proton path with run-linux.sh --check." : "Checking Steam folders…");
+      row(capture?.mangohud, "MangoHud", capture?.mangohud ? "Vulkan layer found. Logging is checked during the first pass." : capture?.disabled ? "Logging disabled in config.linux.json." : capture ? "Check the MangoHud Vulkan layer with run-linux.sh --check." : "Checking Vulkan layers…");
+      if (activeKitKey() === "freecam") row(false, "Linux runs", "Select Activity Kit. Freecam requires Windows.");
+    } else if (project.platform === "windows") {
+      const problem = state.presentmonProblem || (capture?.mayRecord === false ? "Frame capture requires permission. Check Settings." : "");
+      row(!problem && capture?.mayRecord, "PresentMon", problem || (capture?.mayRecord ? "Capture permissions available." : "Checking capture permissions…"));
+    }
+    const count = (state.queue || []).filter(q => !q.paused).length;
+    row(count, "Run queue", count ? `${count} unpaused. Choose Run Selected or Run Queue.` : "Queue a build from Builds.");
+    return `<section id="benchChecklist"><h3>Before you run</h3><ul>${rows.join("")}</ul></section>`;
+  }
+
+  function refreshChecklist() {
+    const list = $("#benchChecklist");
+    if (list) list.outerHTML = setupChecklist();
   }
 
   function renderBenchmarks() {
@@ -851,7 +885,8 @@
         <section class="bench-main">
           <div class="glass-card console-card">
             <div class="console-head"><h2>Live Console</h2><div class="console-head-actions"><span class="console-sub">run:log</span><button class="btn btn-sm console-logs-btn" id="openLiveLogsFolder" title="Open the folder with the logs">Open Logs Folder</button></div></div>
-            <pre class="live-console" id="liveConsole">${esc(consoleText)}</pre>
+            ${!liveLogLines.length && !state.live?.running ? setupChecklist() : ""}
+            <pre class="live-console ${!liveLogLines.length && !state.live?.running ? "hidden" : ""}" id="liveConsole">${esc(consoleText)}</pre>
           </div>
         </section>
         <aside class="bench-side">
@@ -870,6 +905,19 @@
   }
 
   function wireBenchmarks() {
+    const consoleSelect = $("#benchConsole");
+    if (consoleSelect) consoleSelect.onchange = async () => {
+      const value = consoleSelect.value;
+      consoleSelect.disabled = true;
+      try {
+        await tauriInvoke("set_benchmark_console", { console: value });
+        state.project.benchmarkConsole = value;
+        if ($("#benchConsoleHint")) $("#benchConsoleHint").textContent = consoleHint(value, $("#runSetupKit")?.value);
+      } catch (err) {
+        consoleSelect.value = state.project.benchmarkConsole || "";
+        toast(String(err));
+      } finally { consoleSelect.disabled = false; }
+    };
     wireQueue();
     const abort = $("#abortRun");
     if (abort) abort.onclick = () => { pushLiveLog("Abort requested"); call("abort_run"); };
@@ -891,6 +939,7 @@
     const runBuild = $("#runSetupBuild");
     if (runBuild) runBuild.onchange = () => {
       selectedBuildSlug = runBuild.value || null;
+      refreshChecklist();
       const card = (state.builds || []).find((b) => b.slug === selectedBuildSlug) || null;
       const buildBtn = $("#benchBuildSelected");
       if (buildBtn) {
@@ -2009,7 +2058,7 @@
       facts: { Track: flightTrack(flight), Console: flight.console_label || flight.console, "Frame rate cap": flight.fps_cap, Rules: flight.rules || "before 23 Dec 2026",
         "Flight program": flight.backend || `VIrage ${flight.virage_version || flight.tool?.version || "unknown"}` },
       soft: { "Shader heap": heap ? `${heap} MB` : "Windows default" },
-      settings: flight.settings || null, spread: seriesSpread(seriesFlights(flight)),
+      dir: flight.dir || "", settings: flight.settings || null, spread: seriesSpread(seriesFlights(flight)),
       avg: toNum(report.fps), low1: toNum(report.low_1pct_fps), p99: toNum(report.p99_ms),
       more: { low01: toNum(flight.quality?.low_01pct_fps), stutter: toNum(flight.quality?.stutter_pct), ram: toNum(flight.quality?.ram_peak_mb), vram: toNum(flight.quality?.vram_peak_mb) },
       parts: (report.passes || []).map((pass) => ({ key: `${pass.index}|${pass.name}`, label: zoneLabel(pass), avg: toNum(pass.fps), low1: toNum(pass.low_1pct_fps),
@@ -2143,7 +2192,95 @@
     return `${picker}${banner}
       <div class="glass-card"><p class="cmp-sentence">${esc(compareSentence(one, two))}</p>
         <div class="cmp-tiles">${tile("Average FPS", one.avg, two.avg, oneDecimal)}${tile("1% low FPS", one.low1, two.low1, oneDecimal)}${tile("P99 frame time (ms, lower is better)", one.p99, two.p99, oneDecimal, true)}${extra}</div></div>
+      ${kit === "freecam" && one.dir && two.dir ? `<div class="glass-card frames-card">${framesSlot(one.dir, two.dir)}</div>` : ""}
       ${kit === "freecam" ? settingsDiffHtml(one, two) : ""}${table}`;
+  }
+
+  const flightFrames = new Map(); // folder of a flight -> the answer with its frames; the last few that were looked at
+  let framesView = null; // the frame graph on the page: { key, element, graph }
+
+  /** Where the frame graph of one flight goes, or of two that may be compared. */
+  function framesSlot(dirA, dirB = "") {
+    return `<div data-frames-a="${esc(dirA)}" data-frames-b="${esc(dirB)}"></div>`;
+  }
+
+  /** Puts the frame graph into its slot. The same graph goes back in after each render, so its zoom and position stay. */
+  function mountFrames(root) {
+    const slot = $("[data-frames-a]", root);
+    const dirs = slot ? [slot.dataset.framesA, slot.dataset.framesB].filter(Boolean) : [];
+    const key = dirs.join("\n");
+    if (framesView && framesView.key !== key) { framesView.graph?.destroy(); framesView = null; }
+    if (!slot) return;
+    if (!framesView) {
+      framesView = { key, element: document.createElement("section"), graph: null };
+      framesView.element.className = "frames-panel";
+      framesView.element.innerHTML = `<h2 class="card-title">Frame times</h2><p class="hint">Reading the frames...</p>`;
+      fillFrames(framesView, dirs);
+    }
+    slot.replaceWith(framesView.element);
+    framesView.graph?.refresh();
+  }
+
+  async function readFrames(dir) {
+    if (flightFrames.has(dir)) return flightFrames.get(dir);
+    let answer;
+    try {
+      answer = await api().flight_frames(dir);
+    } catch (err) {
+      answer = { ok: false, message: String(err) };
+    }
+    if (!answer?.ok) return answer || { ok: false, message: "No answer." };
+    flightFrames.set(dir, answer);
+    if (flightFrames.size > 6) flightFrames.delete(flightFrames.keys().next().value);
+    return answer;
+  }
+
+  async function fillFrames(view, dirs) {
+    const answers = await Promise.all(dirs.map(readFrames));
+    if (framesView !== view) return; // another flight was opened in the meantime
+    const paired = dirs.length > 1;
+    const title = `<h2 class="card-title">Frame times</h2>`;
+    const failed = answers.map((answer, run) => (answer.ok ? "" : `${paired ? `${"AB"[run]}: ` : ""}${answer.message}`)).filter(Boolean);
+    if (failed.length) {
+      view.element.innerHTML = `${title}<p class="hint">${esc(failed.join(" "))}</p>`;
+      return;
+    }
+    const flights = dirs.map((dir) => (freecam?.history || []).find((flight) => flight.dir === dir) || {});
+    const passOf = (run, index) => (flights[run].measured?.passes || []).find((pass) => pass.index === index) || { index };
+    // Two flights share a zone when its number and its name are the same, as in the table below.
+    const zones = answers[0].zones.map((zone) => ({ label: zoneLabel(passOf(0, zone.index)), runs: answers.map((answer, run) =>
+      answer.zones.find((other) => other.index === zone.index && passOf(run, other.index).name === passOf(0, zone.index).name)) })).filter((zone) => zone.runs.every(Boolean));
+    if (!zones.length) {
+      view.element.innerHTML = `${title}<p class="hint">The two flights have no zone in common.</p>`;
+      return;
+    }
+    const missing = paired && answers.some((answer) => answer.zones.length !== zones.length);
+    const names = flights.map((flight, run) => flight.build || flight.slug || `Flight ${"AB"[run]}`);
+    view.element.innerHTML = `${title}<p class="card-sub">${paired ? "Both flights along the same track. Each zone is as wide for A as for B, so the same place is above the same point." : "Every frame of the measured flight, zone by zone."}
+        Lower is better.${missing ? " Only zones that both flights recorded are shown." : ""}</p><div data-frames-graph></div>${limitedHtml(zones, answers[0].gpu_limited_from_pct)}`;
+    view.graph = new window.MeridianFrames.FrameGraph({ runs: names.map((name, run) => ({ letter: "AB"[run], name })), zones });
+    $("[data-frames-graph]", view.element).replaceWith(view.graph.element);
+    view.graph.refresh();
+  }
+
+  /** What set the frame rate in each zone, as shares of its time. */
+  function limitedHtml(zones, fromPercent) {
+    const title = `<div class="sub-heading limit-title">What limited the frame rate</div>`;
+    const all = zones.flatMap((zone) => zone.runs.map((run) => run.limited));
+    if (!all.some(Boolean)) return `${title}<p class="hint">GPU timing unavailable: ${zones[0].runs.length > 1 ? "these flights" : "this flight"} did not record how long the GPU worked on each frame.</p>`;
+    const kinds = [["gpu", "GPU"], ["cap", "Cap"], ["cpu", "CPU"]];
+    const capped = all.some((limited) => limited?.cap_pct > 0);
+    const bar = (run, side, paired) => {
+      const letter = paired ? `<span class="cmp-letter cmp-${side}">${side.toUpperCase()}</span>` : "";
+      if (!run.limited) return `<div class="limit-row">${letter}<span class="limit-none">GPU timing unavailable</span></div>`;
+      const shares = kinds.filter(([kind]) => kind !== "cap" || run.limited.cap_pct > 0).map(([kind, name]) => ({ kind, name, percent: run.limited[`${kind}_pct`] }));
+      const note = run.limited.unmeasured ? ` title="${esc(`${run.limited.unmeasured} frames without GPU time are left out.`)}"` : "";
+      return `<div class="limit-row"${note}>${letter}<span class="limit-bar" aria-hidden="true">${shares.map(({ kind, percent }) => `<i class="limit-${kind}" style="width:${percent}%"></i>`).join("")}</span>
+        <span class="limit-values mono">${shares.map(({ name, percent }) => `<span>${name} ${percent.toFixed(1)}%</span>`).join("")}</span></div>`;
+    };
+    return `${title}<div class="limit-key"><span><i class="limit-gpu"></i>GPU-limited</span>${capped ? `<span><i class="limit-cap"></i>Frame rate cap</span>` : ""}<span><i class="limit-cpu"></i>CPU-limited</span></div>
+      <div class="limit-zones">${zones.map((zone) => `<div class="limit-name">${esc(zone.label)}</div><div>${zone.runs.map((run, at) => bar(run, "ab"[at], zone.runs.length > 1)).join("")}</div>`).join("")}</div>
+      <p class="hint">Share of each zone's time. GPU-limited: the GPU was busy for at least ${fromPercent}% of the time around a frame. CPU-limited: it waited for the game, the driver or the processor.${capped ? " Frame rate cap: neither was slow, the flight's cap held the frame rate." : ""} For information only, it changes no score.</p>`;
   }
 
   function flightRowId(flight) {
@@ -2424,6 +2561,7 @@
       };
     });
     wireFlightFolders(root);
+    mountFrames(root);
   }
 
   // ------------------------------------------------------------------ freecam
@@ -2596,6 +2734,7 @@
         </div>
         <div class="fps-bars">${passes.map((p) => fpsBar(zoneLabel(p), p.fps, scale, p.status)).join("") || `<div class="empty-state">No zone was recorded.</div>`}</div>
       </div>
+      ${measured && flight.dir ? framesSlot(flight.dir) : ""}
       ${fidelity || gatePills || parity || closest || heap || load ? `<div class="badge-row">${fidelity}${gatePills}${parity}${closest}${heap}${load}</div>` : ""}
       ${seriesHtml(flight)}
       ${measured ? qualityHtml(flight.quality, passes) : ""}
@@ -3295,6 +3434,10 @@
         // A run of another window or of the command line sends no event here when it ends.
         const endedElsewhere = Boolean(state?.live?.elsewhere && !live?.running);
         updateLiveStrip(live);
+        if (live?.running && $("#benchChecklist")) {
+          $("#benchChecklist").remove();
+          $("#liveConsole")?.classList.remove("hidden");
+        }
         if (state) state.live = live;
         if (endedElsewhere) await refreshState();
         setFreecamRunning(Boolean(live && live.running));
@@ -3316,7 +3459,7 @@
     if (sidebarKit) sidebarKit.onchange = () => call("set_test_kit", sidebarKit.value);
     const addKit = $("#sidebarAddKit"); if (addKit) addKit.onclick = () => call("add_kit");
     const remKit = $("#sidebarRemoveKit"); if (remKit) remKit.onclick = () => call("remove_kit");
-    const refresh = $("#refreshBtn"); if (refresh) refresh.onclick = () => { refreshState(); if (["freecam", "results", "benchmarks"].includes(current)) loadFreecam(); };
+    const refresh = $("#refreshBtn"); if (refresh) refresh.onclick = () => { loadPcSpec(); refreshState(); if (["freecam", "results", "benchmarks"].includes(current)) loadFreecam(); };
     const modalClose = $("#modalClose"); if (modalClose) modalClose.onclick = closeModal;
     const cancel = $("#cancelModal"); if (cancel) cancel.onclick = closeModal;
     const backdrop = $("#modalBackdrop"); if (backdrop) backdrop.onclick = (e) => { if (e.target === backdrop) closeModal(); };
@@ -3368,6 +3511,8 @@
 
   async function loadPcSpec() {
     if (!isTauri()) return;
+    tauriInvoke("capture_readiness").then(info => { capture = info || {}; refreshChecklist(); })
+      .catch(() => { capture = { mayRecord: false }; refreshChecklist(); });
     try { pcSpec = (await tauriInvoke("pc_spec")) || {}; } catch (_) { return; }
     const strip = $(".hardware-strip");
     if (strip) strip.outerHTML = renderHardwareStrip();

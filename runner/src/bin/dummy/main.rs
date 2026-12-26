@@ -22,11 +22,14 @@
 //! up on stderr, and a key is a wrong call. With stuck=1 the count stands still.
 //! image=stamp and image=size change the image's PE header, and image=twice
 //! makes a second header.
+//! With `hidden=` and a number a hidden window of its own takes the focus from
+//! its main window so many times; with hidden=child it belongs to a child.
 //! silent=1 does not tell where the image is, and deaf=1 never closes.
 //!
 //! With `--session_name` it is PresentMon, see `present_mon.rs`. With `launch=`
 //! it is a build that starts the game as a second process, see `launcher.rs`.
 
+mod hidden;
 mod launcher;
 mod prepare;
 mod present_mon;
@@ -924,6 +927,9 @@ fn main() {
         std::process::exit(present_mon::run(&session));
     }
     launcher::mark();
+    if hidden::is_child() {
+        return;
+    }
     if let Some(kind) = option("launch") {
         std::process::exit(launcher::run(&kind));
     }
@@ -967,6 +973,7 @@ fn main() {
             std::ptr::null(),
         );
         ShowWindow(w, SW_SHOWNOACTIVATE);
+        hidden::run(w);
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, none(), 0, 0) > 0 {
             DispatchMessageW(&m);

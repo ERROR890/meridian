@@ -183,6 +183,34 @@ pub fn victory_environment(prefixes: &[String], fsr: Option<&Path>) -> Vec<(Stri
     prefixes.iter().map(|prefix| (format!("{prefix}FIDELITYFX_DIR"), fsr.as_os_str().to_owned())).collect()
 }
 
+/// What QFV needs on top of the kit's switches.
+///
+/// TEMPORARY WORKAROUND: `ASYNC_PIPELINES`. Remove it once QFV has fixed its freeze at the start of the world, here and
+/// in the Activity Kit (`Get-FairKnownRestores` in `fair.ps1`, `known_restores` in `fair_mode.py`). The game folder stays.
+///
+/// The kit's `ASYNC_PIPELINES=0` makes a draw wait for its shaders without any limit. In QFV v0.4.0 the first frame of
+/// the world then waited for compiles that did not end, and the game ends itself after 30 s without a frame. `1` is
+/// QFV's own default: a draw waits for a short time and is then left out until its shaders are there.
+/// Without the game folder, QFV leaves out its shader preparation.
+pub fn qfv_environment(game: Option<&Path>) -> Vec<(String, OsString)> {
+    let mut env = vec![("VICTORY_ASYNC_PIPELINES".to_string(), OsString::from("1"))];
+    env.extend(game.map(|dir| ("VICTORY_GAME_DIR".to_string(), dir.as_os_str().to_owned())));
+    env
+}
+
+/// What the result of a flight says about QFV's temporary workaround, for the flights that had it.
+pub fn qfv_note(env: &[(String, OsString)]) -> Option<&'static str> {
+    env.iter().any(|(name, value)| name == "VICTORY_ASYNC_PIPELINES" && value == "1").then_some(
+        "Temporary workaround for QFV: ASYNC_PIPELINES=1, its own default, instead of 0. With 0 it freezes at the start of the world. A few draws can be left out while their shaders are not ready.")
+}
+
+/// QFV, by its name or by the repository it comes from.
+pub fn is_qfv(name: &str, source: &str) -> bool {
+    let is = |word: &str| word.eq_ignore_ascii_case("qfv");
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(is)
+        || is(source.trim_end_matches('/').trim_end_matches(".git").rsplit('/').next().unwrap_or_default())
+}
+
 fn push_var(out: &mut Vec<(String, Option<String>)>, name: String, value: Option<String>) {
     if let Some(slot) = out.iter_mut().find(|(n, _)| *n == name) {
         slot.1 = value;
@@ -1470,6 +1498,23 @@ mod tests {
             assert!(env.contains(&(name.to_string(), OsString::from("runtimes/fsr"))), "{name}");
         }
         assert!(!victory_environment(&prefixes, None).iter().any(|(name, _)| name.ends_with("FIDELITYFX_DIR")));
+    }
+
+    #[test]
+    fn qfv_does_not_wait_for_its_shaders_without_a_limit() {
+        let env = qfv_environment(Some(Path::new("F:/game")));
+        for (name, value) in [("ASYNC_PIPELINES", "1"), ("GAME_DIR", "F:/game")] {
+            assert!(env.contains(&(format!("VICTORY_{name}"), value.into())), "{name}");
+        }
+        assert!(!qfv_environment(None).iter().any(|(name, _)| name == "VICTORY_GAME_DIR"));
+        assert!(qfv_note(&env).unwrap().starts_with("Temporary workaround"));
+        assert_eq!(qfv_note(&victory_environment(&["VICTORY".into()], None)), None);
+        for (name, source) in [("qfv", ""), ("QFV v0.4.0", ""), ("my build", "https://github.com/lewisdoesstuff/qfv"), ("x", "https://github.com/someone/QFV.git/")] {
+            assert!(is_qfv(name, source), "{name} {source}");
+        }
+        for (name, source) in [("ReVIve", "https://gitgud.io/Jrjy3/ReVIve"), ("xqfvx", ""), ("", "")] {
+            assert!(!is_qfv(name, source), "{name} {source}");
+        }
     }
 
     #[test]

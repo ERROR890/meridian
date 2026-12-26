@@ -131,6 +131,47 @@ class FrontWindow(unittest.TestCase):
 
 
 class LinuxRun(Folder):
+    def test_transparent_mangohud_keeps_frame_logging(self):
+        env = linux_run.mangohud_environment(self.dir)
+        options = env["MANGOHUD_CONFIG"].split(",")
+        self.assertNotIn("no_display", options)
+        self.assertTrue({"alpha=0", "background_alpha=0", "autostart_log=1", "log_interval=0"} <= set(options))
+
+    def test_preparation_matches_console_and_respects_restored_defaults(self):
+        launch = object.__new__(linux_run.Launch)
+        launch.prefix, launch.here, launch.game_exe = "VICTORY", self.dir, self.dir / "game.exe"
+        launch.info = {"family": "victory", "prep": "shaders"}
+        launch.command = lambda *args: ["test", *args]
+        launch.stop = mock.Mock()
+        launch.environment = lambda: {"VICTORY_ASYNC_PIPELINES": "0"}
+        run = fair_mode.FairRun(KIT, "series-x", ["VICTORY"], "none", self.dir, None, print,
+                                known=fair_mode.known_restores({}, "qfv", ["VICTORY"]))
+        env = run.pass_environment({"tag": "warm", "fair_rt_env": ["VICTORY_RT=1"]})
+        with mock.patch.object(linux_run.subprocess, "run", return_value=mock.Mock(returncode=0)) as cmd:
+            launch.prepare("series-x", self.dir, env)
+        actual = cmd.call_args.kwargs["env"]
+        self.assertEqual(actual["VICTORY_DEVICE_TYPE"], "series_x")
+        self.assertEqual(actual["VICTORY_RT"], "1")
+        self.assertNotIn("VICTORY_ASYNC_PIPELINES", actual)
+
+    def test_black_frame_retry_and_probe_controls(self):
+        base = {"tag": "warm", "linux": {"proton": True}, "_run_dir": str(self.dir)}
+        for outcomes, restored in [([False, True], []),
+                                   ([False, False, True, True, True], []),
+                                   ([False, False, True, False, False, True], []),
+                                   ([False, False, True, False, True, True], ["LARP_FRAME_RATE"])]:
+            run = fair_mode.FairRun(KIT, "series-s", ["LARP"], "none", self.dir, None, lambda _: None)
+            calls = []
+            def bench(_entry, tag, restore, *args):
+                calls.append((tag, list(restore)))
+                return outcomes[len(calls)-1], {"reached_world": True, "avg_fps": 12}
+            with mock.patch.object(run, "_bench", side_effect=bench), \
+                    mock.patch.object(fair_mode, "fair_forced", return_value=["LARP_FRAME_RATE"]):
+                run.run(base)
+            self.assertEqual(calls[:2], [("warm", []), ("warm", [])])
+            self.assertEqual(run.restored, restored)
+            self.assertEqual(len(calls), len(outcomes))
+
     def mangohud_log(self, name, rows, ended):
         path = self.dir / name
         lines = ["os,cpu,gpu,ram,kernel,driver,cpuscheduler", "Linux,a,b,c,d,e,f", "fps,frametime,cpu_load,elapsed"]
@@ -292,6 +333,29 @@ class LinuxRun(Folder):
             self.assertIn("no queue entry named 'nonexistent'", str(bad_exit.exception))
 
 
+class KnownRestores(Folder):
+    """QFV gets its own way of waiting for shaders back from the start, and fair.json says so."""
+
+    def fair_run(self, build, source):
+        known = fair_mode.known_restores({"source": source}, build, ["VICTORY"])
+        run = fair_mode.FairRun(KIT, "series-s", ["VICTORY"], "none", self.dir, run_pass=None, log=print, known=known)
+        entry = run._entry({"fair_low": False, "environment": {}}, "prologue", run.restored)
+        return run, entry["environment"]
+
+    def test_qfv(self):
+        for build, source in (("qfv-e7518f", ""), ("mine", "https://git.lew.ooo/lew/QFV.git"), ("QFV", "https://x/qfv/")):
+            run, environment = self.fair_run(build, source)
+            self.assertEqual(run.restored, ["VICTORY_ASYNC_PIPELINES"])
+            self.assertIn("temporary workaround", run.restores[0]["why"])
+            self.assertEqual(environment["VICTORY_ASYNC_PIPELINES"], "")
+            self.assertIn("VICTORY_ASYNC_PIPELINES=;", environment["BENCH_ENV"])
+
+    def test_every_other_build_keeps_the_switch(self):
+        for build, source in (("larp-6a9850", ""), ("notqfv", "https://x/qfv-tools"), ("victory", None)):
+            run, environment = self.fair_run(build, source)
+            self.assertEqual((run.restored, run.restores, environment["VICTORY_ASYNC_PIPELINES"]), ([], [], "0"))
+
+
 class Rerun(Folder):
     def test_an_old_out_of_memory_stop_is_not_kept(self):
         run = self.dir / "a-ss"
@@ -349,6 +413,12 @@ class FullQueue(Folder):
     """All of queue mode on "Linux" with a stand-in game: launch, six passes, frame times, verdict, ZIP."""
 
     def test_queue_run(self):
+        self.exercise_queue(False)
+
+    def test_missing_capture_stops_at_first_pass(self):
+        self.exercise_queue(True)
+
+    def exercise_queue(self, missing):
         kit, builds = self.dir / "kit", self.dir / "builds"
         for name in ("prologue", "openworld", "city"):
             (kit / "saves" / name / "sub").mkdir(parents=True)
@@ -370,7 +440,7 @@ class FullQueue(Folder):
         game_exe = self.dir / "game" / "g.exe"
         game_exe.write_text("")
         script = self.dir / "fake_game.py"
-        script.write_text(GAME)
+        script.write_text(GAME.replace("fake_1.csv", "fake_1.txt") if missing else GAME)
         config = {"output_profile": "fairkit", "queue_warm_seconds": 2, "queue_measured_seconds": 3,
                   "queue_rtoff_seconds": 2, "memory_interval_seconds": 1,
                   "linux": {"game_exe": str(game_exe), "builds_dir": str(builds), "proton": str(proton),
@@ -397,10 +467,16 @@ class FullQueue(Folder):
             return summary
 
         command = lambda self, *arguments: [sys.executable, str(script), *arguments]
+        prepare = linux_run.Launch.prepare
+        prep_envs = []
+        def check_prepare(launch, console, log_dir, env):
+            prep_envs.append(env.copy())
+            return prepare(launch, console, log_dir, env)
         output = io.StringIO()
         with mock.patch.object(sys, "platform", "linux"), \
                 mock.patch.object(fairkit_mode, "platform_key", return_value="linux"), \
                 mock.patch.object(linux_run.Launch, "command", command), \
+                mock.patch.object(linux_run.Launch, "prepare", check_prepare), \
                 mock.patch.object(linux_run, "layer_files", return_value=[1]), \
                 mock.patch.object(linux_run.shutil, "which", return_value="xdotool"), \
                 mock.patch.object(fairkit_mode, "capture_shot", shot), \
@@ -410,6 +486,18 @@ class FullQueue(Folder):
                     "TEST_LOW": readback(low=True).strip(), "DXVK_FRAME_RATE": "30", "LARP_UPSCALER": "tester"}), \
                 contextlib.redirect_stdout(output):
             code = fairkit_mode.run_queue(config, path, "", None)
+        self.assertTrue(prep_envs, output.getvalue())
+        for env in prep_envs:
+            self.assertEqual(env["LARP_FRAME_RATE"], "60")
+            self.assertEqual(env["LARP_DEVICE_TYPE"], "series_s")
+        if missing:
+            self.assertEqual(code, 1)
+            self.assertIn("MangoHud wrote no log", output.getvalue())
+            self.assertIn("run-linux.sh --check", output.getvalue())
+            self.assertTrue((out / "prologue-warm.json").is_file())
+            self.assertFalse((out / "openworld-warm.json").exists())
+            self.assertFalse((kit / "zips" / "fake-ss.zip").exists())
+            return
         self.assertEqual(code, 0, output.getvalue())
         self.assertTrue((out / "gate_receipt.json").is_file(), output.getvalue()[-4000:])
         receipt = json.loads((out / "gate_receipt.json").read_text())

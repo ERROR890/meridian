@@ -75,7 +75,13 @@ meridian-audit --freecam <freecam.json> --run <run.json> --frames <frames.csv>
 meridian-audit --receipt <gate_receipt.json> --fair <fair.json>
 ```
 
-On Linux, build the verifier alone (it needs neither Tauri nor a web view): `cargo build --release --locked --manifest-path audit/Cargo.toml`. The app itself does not run on Linux yet. For test runs of the Activity Kit through Proton, see `assets/activity-kit/docs/LINUX.md`.
+On Linux, build the verifier alone with `cargo build --release --locked --manifest-path audit/Cargo.toml`.
+Desktop support is experimental. Use [Activity Kit through Proton](assets/activity-kit/docs/LINUX.md) on Linux. Freecam requires Windows.
+
+On Benchmarks, **Queue console** applies to selected and queued runs in the current project. Pick Series S or Series X
+to override the defaults. Reset to defaults for Freecam Series S and the Activity Kit's configured profiles.
+The separate Freecam page and CLI keep their own selections. The startup checklist checks local tools and files.
+A successful first pass is still needed to verify frame capture.
 
 `--frames` defaults to a sibling `frames.csv` when omitted. For a flight up to v0.3, its own `frames.csv` and a PresentMon capture both work. From its own file, G5 calculates every frame time again and compares the averages with `run.json`; G3 is `HOLD`, because the file records no process, GPU time or fence waits. G1, G2 and G4 are reported as `HOLD` (`not checked by offline receipt verifier`); the verifier never treats unchecked gates as `PASS`. G6 is also `HOLD` when the resolution, upscaler, frame generation or rendering GPU is not recorded.
 
@@ -96,6 +102,7 @@ What they mean:
 
 - **Console settings:** Series S is 1920x1080 and Series X is 3840x2160. A flight whose log names the other console fails parity.
 - **No shortcuts:** upscalers, frame generation, Reflex, fast math and asynchronous or skipped pipelines are off. Depth of field, vignette, film grain, heat haze and lens flares stay on. An empty switch means the build's own default.
+- **QFV, temporary:** QFV v0.4.0 freezes at the start of the world with `ASYNC_PIPELINES=0`, so Freecam and the Activity Kit leave it at QFV's own default. It can then leave out a few draws while their shaders are not ready. The result says so, with the number of draws. This is removed once QFV has fixed the freeze.
 - **Frame rate:** kit runs use a 60 FPS cap. Freecam uses the cap you choose, 240 by default, and compares only flights with the same cap. `sync_interval` must be 1.
 - **Parity:** the last settings a build reports are compared with the profile. When a build refuses a value, Freecam flies with the closest one it offers and marks the flight as not comparable.
 - **Versioning:** the version changes whenever a change can move a result. Results repeat it as `rules`.
@@ -128,7 +135,7 @@ A flight also records its 0.1% low, P99.9, the frames over 50, 100 and 250 ms, t
 
 The formulas are the kit's, but a flight is not a kit run: `kit` says `Freecam`, times are UTC, there are no screenshots and no draw counts, and `low1_fps` is the mean of the slowest seconds as in the kit, while `frame_low1_fps` is the 1% low of the single frames. Meridian reads the memory and the graphics card once per second during a flight; the graphics card's values need an NVIDIA card. A value that was not measured is missing or null. A build that you added as a program has no source link of its own: `build-info.json` takes the source, version and commit from the build's `BUILD.txt` when that file has the SHA-256 of exactly this program. The ZIP then also has the release's name, for example `larp-rtx-6a9850` instead of `larp-6a9850`.
 
-**Results** has three views for both kits. **Runs** lists every result by track, newest first; runs without a result are hidden until you ask for them. **Compare A/B** puts two results side by side: average FPS, 1% low, P99 frame time and every zone or pass. It refuses pairs with another track, console, frame rate cap or rules, and says when a build did not run with the console settings, the shader heap differs or the PC was busy. **Ranking** shows the fastest builds, each console on its own.
+**Results** has three views for both kits. **Runs** lists every result by track, newest first; runs without a result are hidden until you ask for them. **Compare A/B** puts two results side by side: average FPS, 1% low, P99 frame time and every zone or pass. It refuses pairs with another track, console, frame rate cap or rules, and says when a build did not run with the console settings, the shader heap differs or the PC was busy. **Ranking** shows the fastest builds, each console on its own. For Freecam flights, an open result and a comparison also show the frame times of every zone as a graph to zoom and move, with both flights of a comparison laid over each other zone by zone, and how much of each zone was limited by the GPU or by the processor, the game and the driver. That needs PresentMon's GPU times, which flights up to v0.3 do not have. It is for information only and changes no score.
 
 The Live Console and **Results** show its path. Names of accounts and home folders are taken out of the copies in the ZIP as far as Meridian recognizes them, so check it before you share it.
 
@@ -316,6 +323,7 @@ Prerequisites: Rust/Cargo, Node.js (for the frontend syntax check), Python 3 (fo
 cargo check --locked
 cargo test --locked
 node --check ui/app.js
+node --check ui/frames.js
 cargo test --locked --manifest-path runner/Cargo.toml
 cargo build --release --locked -p meridian
 cargo build --release --locked --manifest-path runner/Cargo.toml

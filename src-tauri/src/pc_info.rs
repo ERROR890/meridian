@@ -137,6 +137,18 @@ pub(crate) async fn pc_spec() -> Value {
     tokio::task::spawn_blocking(|| spec_of(&base())).await.unwrap_or_else(|_| serde_json::json!({}))
 }
 
+#[tauri::command]
+pub(crate) async fn capture_readiness() -> Value {
+    #[cfg(target_os = "linux")]
+    return tokio::task::spawn_blocking(linux::readiness).await.unwrap_or(Value::Null);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let state = crate::read_state();
+        let game = crate::active_project(&state).get("game").and_then(Value::as_str).unwrap_or_default();
+        serde_json::json!({"mayRecord": crate::session_user::may_record_frames(), "gameReady": Path::new(game).is_file()})
+    }
+}
+
 fn spec_of(base: &Base) -> Value {
     let mut spec = serde_json::Map::new();
     let mut put = |key: &str, value: &str| if !value.is_empty() { spec.insert(key.to_string(), value.into()); };
@@ -153,6 +165,17 @@ fn spec_of(base: &Base) -> Value {
 }
 
 fn probe() -> Base {
+    #[cfg(target_os = "linux")]
+    return linux::probe();
+    #[cfg(not(target_os = "linux"))]
+    windows_probe()
+}
+
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn windows_probe() -> Base {
     let mut base = probe_wmi().unwrap_or_default();
     base.nvidia_smi = probe_nvidia_smi();
     base.gpus = real_gpus_first(std::mem::take(&mut base.gpus), base.nvidia_smi.as_deref());
@@ -184,7 +207,7 @@ fn probe_wmi() -> Option<Base> {
 }
 
 fn probe_nvidia_smi() -> Option<String> {
-    let path = nvidia_smi_path()?;
+    let path = if cfg!(target_os = "linux") { "nvidia-smi".into() } else { nvidia_smi_path()? };
     let mut command = hidden_command(&path);
     command
         .arg("--query-gpu=name,memory.total,driver_version")

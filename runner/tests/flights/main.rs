@@ -19,6 +19,7 @@ use runner_camera::starter::game::{self, DLL_NAME, Game, Image, Target};
 use runner_camera::starter::look;
 use runner_camera::starter::result::Status;
 use runner_camera::starter::run::{Task, Times, params};
+use runner_camera::starter::start_screens::Front;
 use serde_json::Value;
 
 use bench::{ROUTE, SHORT, Test, dll, dummy};
@@ -98,6 +99,60 @@ fn start_screens_that_nobody_passes_are_a_clear_failure() {
     assert!(!f.notes.contains("DLL loaded"));
 }
 
+/// A hidden window of the game has the focus. This only plays it: the real
+/// focus is in the next test.
+#[test]
+fn a_window_of_the_game_itself_in_front_is_no_dead_end() {
+    let line = "another window of the game's own processes had the focus instead of its main \
+                window: the main window is put in front";
+    let t = Test::new("own-window", &["enter=2"]);
+    *t.desktop.front.lock().unwrap() = Front::Own;
+    let f = t.fly();
+    f.ends(0, Status::Ok, "");
+    f.says(&[line, "Enter pressed (1), the game's window is in front", "the game's window is in"]);
+    assert_eq!(f.notes.matches(line).count(), 1);
+
+    // It stays there: no key, one line, and the reason says it.
+    let mut t = Test::new("own-window-stays", &["enter=1"]);
+    *t.desktop.front.lock().unwrap() = Front::Own;
+    t.desktop.helps = false;
+    t.times.world_limit_s = 3.0;
+    let f = t.fly();
+    f.ends(1, Status::Failed, "Enter was never pressed, and later not because another window of");
+    assert_eq!(f.notes.matches(line).count(), 1);
+
+    // No start screen: the same before the route.
+    let t = Test::new("own-window-route", &[]);
+    *t.desktop.front.lock().unwrap() = Front::Own;
+    let f = t.fly();
+    f.ends(0, Status::Ok, "");
+    f.says(&["the world is ready", line, "flying short", "the game's window is in front"]);
+}
+
+/// The real focus: a hidden window takes it three times. Enter is a message to
+/// the dummy, and is sent only while the dummy's main window is in front.
+#[test]
+#[ignore = "takes the focus on the desktop for some seconds"]
+fn a_hidden_window_of_the_game_loses_the_focus() {
+    for (name, options, taken) in
+        [("hidden", ["enter=4", "hidden=3"], 3), ("hidden-child", ["enter=2", "hidden=child"], 1)]
+    {
+        let mut t = Test::new(name, &options);
+        t.desktop.real = true;
+        t.times.press_s = (1.5, 0.6);
+        t.times.world_limit_s = 12.0;
+        let f = t.fly();
+        let printed = std::fs::read_to_string(f.out.join("game-stdout.txt")).unwrap();
+        // Without this the test proves nothing.
+        assert_eq!(printed.matches("hidden window in front").count(), taken, "{printed}");
+        f.ends(0, Status::Ok, "");
+        f.says(&[
+            "had the focus instead of its main window: the main window is put in front",
+            "Enter pressed (1), the game's window is in front",
+        ]);
+    }
+}
+
 #[test]
 fn loading_that_does_not_end_fails_and_says_why() {
     let mut t = Test::new("loading", &["fly=600"]);
@@ -158,9 +213,14 @@ fn an_unknown_weather_fails_with_the_ones_that_the_title_has() {
 }
 
 #[test]
-fn a_weather_that_the_title_takes_back_fails() {
+fn a_weather_that_the_title_takes_back_warns_and_finishes() {
     let f = Test::new("sky", &["sky=200"]).fly();
-    f.ends(1, Status::Failed, "the weather was not held: from 0x12345678 to RAIN");
+    assert_eq!((f.code, f.report.status), (0, Status::Ok));
+    assert!(
+        f.notes.contains("weather not held (warning): from 0x12345678 to RAIN"),
+        "expected weather warning in report:\n{}",
+        f.notes
+    );
 }
 
 #[test]

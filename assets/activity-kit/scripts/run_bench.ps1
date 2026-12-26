@@ -32,6 +32,7 @@ if (-not $prefixes.Count) {
     if ($info -and -not $info.ready) { "NOTE: this exe was added by hand and does not name its settings, so $($prefixes[0])_* is assumed: the fair switches may not reach it." }
     else { 'NOTE: this build was set up by an older kit: run "1 - Setup.cmd" again so it gets the read-back.' }
 }
+$knownRestores = @(Get-FairKnownRestores $info $build $prefixes)
 $logDir = Join-Path $Kit "gamelogs\$(if ($info -and $info.launcher -and $info.launcher -ne 'auto') { $info.launcher } else { $build })"
 $srcPro = Join-Path $Kit 'saves\prologue'; $srcOw = Join-Path $Kit 'saves\openworld'; $srcCity = Join-Path $Kit 'saves\city'
 $rtOn = Get-RtSetup $Rt 'on'; $rtOff = Get-RtSetup $Rt 'off'
@@ -46,6 +47,7 @@ function Reset-BenchAttemptState {
     $restored.Clear()
     $restores.Clear()
     foreach ($r in $Restore) { if ($r) { $restored.Add($r); $restores.Add([ordered]@{ switch = $r; pass = 'all'; why = $RestoreWhy }) } }
+    foreach ($k in $knownRestores) { if ($k -and $k.switch -notin $restored) { $restored.Add($k.switch); $restores.Add($k) } }
     $script:own = $false
     $script:deviceRemovedHits = 0
     $script:failFast = $false

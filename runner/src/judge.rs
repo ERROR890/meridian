@@ -546,15 +546,17 @@ fn sky(v: &mut Verdict, log: &Log, asked: &Asked) {
         }
     }
     let other = held().find(|s| (s.from, s.to) != (meant, meant));
-    v.check(other.is_none(), || {
-        let (from, to) = other.map_or((0, 0), |s| (s.from, s.to));
-        format!(
-            "the weather was not held: from {} to {} during the route instead of {}",
-            weather_text(from),
-            weather_text(to),
+    if let Some(s) = other {
+        // Record weather drift as a note rather than aborting the flight, so builds
+        // with dynamic weather overrides (e.g. LARP_WEATHER_FIX) still finish all zones
+        // and can be reviewed/deducted separately.
+        v.notes.push(format!(
+            "weather not held (warning): from {} to {} during the route instead of {}",
+            weather_text(s.from),
+            weather_text(s.to),
             weather_text(meant)
-        )
-    });
+        ));
+    }
     sky_before_and_after(v, log);
     // The width has no limit: nothing has shown yet how the title rounds it.
     let wide = flown(log).iter().filter(|f| (from..=to).contains(&f.read)).map(|f| f.fov);

@@ -243,6 +243,14 @@ impl Game {
         self.tree.ends_with_us(false)
     }
 
+    /// The process `pid`, if the build has started it or is it.
+    pub fn of_tree(&self, pid: u32) -> Option<Member> {
+        // Nothing of another program is opened.
+        let listed = self.tree.pids().contains(&pid);
+        let member = listed.then(|| Member::open(pid))??;
+        (self.tree.holds(member.handle()) && !member.is_from_windows()).then_some(member)
+    }
+
     /// Whether a process of the tree runs.
     pub fn runs(&mut self) -> bool {
         self.look_around();
@@ -442,6 +450,56 @@ impl Member {
         // An empty list proves nothing about our DLL.
         if found.is_empty() { Err("the module list is empty".into()) } else { Ok(found) }
     }
+
+    /// Runs `code` with one argument on a new thread of this process and waits
+    /// for its answer.
+    ///
+    /// # Safety
+    /// `code` is a function of this process that takes the argument.
+    unsafe fn thread(
+        &self,
+        what: &str,
+        code: u64,
+        argument: u64,
+        wait: Duration,
+    ) -> Result<u32, String> {
+        // SAFETY: as promised by the caller; the thread's handle is closed.
+        unsafe {
+            let code: unsafe extern "system" fn(*mut c_void) -> u32 = transmute(code as usize);
+            let thread = CreateRemoteThread(
+                self.handle(),
+                std::ptr::null(),
+                0,
+                Some(code),
+                argument as *const c_void,
+                0,
+                std::ptr::null_mut(),
+            );
+            if thread.is_null() {
+                return Err(last_error(&format!("{what}: CreateRemoteThread")));
+            }
+            let waited = WaitForSingleObject(thread, wait.as_millis() as u32);
+            let mut answer = 0;
+            let answered = GetExitCodeThread(thread, &mut answer);
+            CloseHandle(thread);
+            if waited != WAIT_OBJECT_0 || answered == 0 {
+                return Err(format!("{what}: no answer within {} s", wait.as_secs()));
+            }
+            Ok(answer)
+        }
+    }
+
+    /// Lets this process, which has the focus, put `window` in front.
+    pub fn hand_focus_to(&self, window: HWND) -> Result<(), String> {
+        let what = "putting the game's window in front";
+        let code = system(windows_sys::core::w!("user32.dll"), c"SetForegroundWindow")?;
+        // SAFETY: a process with a window has user32, at the same address as
+        // here; the function takes one window.
+        match unsafe { self.thread(what, code, window as u64, Duration::from_secs(1)) }? {
+            0 => Err(format!("{what}: Windows refused it")),
+            _ => Ok(()),
+        }
+    }
 }
 
 impl Game {
@@ -481,26 +539,7 @@ impl Game {
                     return Err(last_error(&format!("{what}: writing into the game")));
                 }
             }
-            let code: unsafe extern "system" fn(*mut c_void) -> u32 = transmute(code as usize);
-            let thread = CreateRemoteThread(
-                self.handle(),
-                std::ptr::null(),
-                0,
-                Some(code),
-                place,
-                0,
-                std::ptr::null_mut(),
-            );
-            if thread.is_null() {
-                return Err(last_error(&format!("{what}: CreateRemoteThread")));
-            }
-            let waited = WaitForSingleObject(thread, wait.as_millis() as u32);
-            let mut answer = 0;
-            let answered = GetExitCodeThread(thread, &mut answer);
-            CloseHandle(thread);
-            if waited != WAIT_OBJECT_0 || answered == 0 {
-                return Err(format!("{what}: no answer within {} s", wait.as_secs()));
-            }
+            let answer = self.thread(what, code, place as u64, wait)?;
             if !bytes.is_empty() {
                 VirtualFreeEx(self.handle(), place, 0, MEM_RELEASE);
             }
@@ -512,7 +551,12 @@ impl Game {
     pub fn load(&self, dll: &Path) -> Result<Module, String> {
         let path: Vec<u8> = wide(dll.as_os_str()).iter().flat_map(|c| c.to_le_bytes()).collect();
         let what = "loading the DLL";
-        let answer = self.call(what, kernel32(c"LoadLibraryW")?, &path, Duration::from_secs(30))?;
+        let answer = self.call(
+            what,
+            system(windows_sys::core::w!("kernel32.dll"), c"LoadLibraryW")?,
+            &path,
+            Duration::from_secs(30),
+        )?;
         match self.dll()? {
             Some(m) if answer == m.base as u32 => Ok(m),
             found => Err(format!(
@@ -582,17 +626,12 @@ impl Game {
     }
 }
 
-/// The address of a kernel32 function. It is the same in every process of
-/// the same kind until Windows restarts.
-fn kernel32(name: &std::ffi::CStr) -> Result<u64, String> {
-    // SAFETY: kernel32 is always loaded.
-    let f = unsafe {
-        GetProcAddress(
-            GetModuleHandleW(windows_sys::core::w!("kernel32.dll")),
-            name.as_ptr().cast(),
-        )
-    };
-    f.map(|f| f as usize as u64).ok_or_else(|| last_error("finding a kernel32 function"))
+/// The address of a function of kernel32 or user32. It is the same in every
+/// process of the same kind until Windows restarts.
+fn system(module: windows_sys::core::PCWSTR, name: &std::ffi::CStr) -> Result<u64, String> {
+    // SAFETY: a name that ends with 0; we use both modules, so they are loaded.
+    let f = unsafe { GetProcAddress(GetModuleHandleW(module), name.as_ptr().cast()) };
+    f.map(|f| f as usize as u64).ok_or_else(|| last_error("finding a function of Windows"))
 }
 
 /// Where the DLL's exports are, from its start: `start` and `stop`.

@@ -117,6 +117,8 @@ pub struct Audit {
     pub parity: Gate,
     pub findings: Vec<Finding>,
     pub readbacks: usize,
+    /// Left-out draws of the warm-up and of the measured flight, for a build that counts them. Shown, not scored.
+    pub skipped_draws: [Option<SkippedDraws>; 2],
 }
 
 /// A crash culprit named for a person.
@@ -423,6 +425,10 @@ pub fn classify_crash(log: &str, exit_code: Option<i64>) -> Option<Crash> {
 /// pattern can never turn into a silent pass.
 struct Res {
     harmless: [Regex; 4],
+    other_counters: [Regex; 4],
+    video_texture: Regex,
+    series_s_size: [Regex; 3],
+    skipped_draws: Regex,
     asked_true: Regex,
     console: Regex,
     readback: Regex,
@@ -501,6 +507,23 @@ impl Res {
                 // What the card can do, not what the shaders use. The console has these operations too.
                 re(r"(?i)host device:[^\n]*?(native 16-bit)[^\n]*?(?:asked=false|native_16=(?:true|false))")?,
             ],
+            // QFV counts other things under the names of lost draws and refused ray tracing builds: GPU barriers that a
+            // later one replaced, moves within the ray tracing memory, replaced textures that nothing uses any more, and
+            // pieces of textures that did not fit into the ring for unpacking them on the GPU.
+            other_counters: [
+                re(r"(?i)\bdrain counters \(10 s\)[^\n]*?\b(dropped\s*=\s*\d+)")?,
+                re(r"(?i)\bdefrag=on=[^\n]*?\bswapped=\d+ (dropped\s*=\s*\d+)")?,
+                re(r"(?i)\bvk texture retire \([^\n]*?\b(dropped\s*=\s*\d+)")?,
+                re(r"(?i)\bdetile_vram=on=\w+ n=\d+ mb=\d+ (refused\s*=\s*\d+)")?,
+            ],
+            video_texture: re(r"(?i)\ba video-plane-like texture in a slot[^\n]*?\bsize=(1280x720)\b")?,
+            // The Series S version of the game renders at 1280x720 itself and scales that up to 1920x1080.
+            series_s_size: [
+                re(r"(?i)\ba depth target's image[^\n]*?\bextent=(1280x720)\b")?,
+                re(r"(?i)\bmax_render=(1280x720) max_upscale=1920x1080\b")?,
+                re(r"(?i)\bthe title's own (?:FidelityFX )?path\b[^\n]*?\brender=(1280x720) (?:output|upscale)=1920x1080\b")?,
+            ],
+            skipped_draws: re(r"\bvk lists \([^\n]*?\bdispatches=(\d+) draws=(\d+) skipped=\[([\d, ]*)\]")?,
             asked_true: re(r"(?i)asked\W*true")?,
             console: re(r"(?im)^[ \t]*console[ \t]+Xbox Series ([SX])[ \t\r]*$")?,
             readback: re(r"(?im)^\s*readback\s*#\d+\s*:")?,
@@ -529,7 +552,8 @@ impl Res {
             refused: re(r"(?im)\brefused(?:\s+builds)?\s*=\s*([^\s,;]+)")?,
             instance_misses: re(r"(?im)\binstance_misses\s*=\s*([0-9.]+)")?,
             skipped_total: re(r"(?im)\bskipped[ _]total\s*[:=]\s*([0-9.]+)")?,
-            why_sum: re(r"(?im)\bwhy_sum\s*[:=]\s*([0-9.]+)")?,
+            // The first number after "tlas=" counts requests without any instance: there was nothing to build.
+            why_sum: re(r"(?im)\bwhy_sum\s*[:=]\s*([0-9.]+)(?: blas=[0-9/]+ tlas=([0-9]+)/)?")?,
             geom: re(r"(?im)\bgeom\s*=\s*([0-9/]+)")?,
             active_miss: re(r"(?im)active_miss(?:es)?\s*[:=]\s*([0-9.]+)")?,
             lru_evicted: re(r"(?im)\blru_evicted\s*[:=]\s*([0-9.]+)")?,
@@ -884,7 +908,15 @@ fn gate_g2(r: &Res, combined: &str, li: &LineIndex, measured_from: usize) -> Gat
     });
     let (im_max, im_seen) = max_counter(&r.instance_misses, combined, li);
     let (st_max, st_seen) = max_counter(&r.skipped_total, combined, li);
-    let (ws_max, ws_seen) = max_counter(&r.why_sum, combined, li);
+    let (mut ws_max, mut empty_max, mut ws_seen) = (0.0f64, 0.0f64, false);
+    scan_caps(&r.why_sum, combined, li, |_, caps| {
+        if let Some(v) = cap_f64(caps, 1) {
+            let empty = cap_f64(caps, 2).unwrap_or(0.0);
+            ws_seen = true;
+            ws_max = ws_max.max(v - empty);
+            empty_max = empty_max.max(empty);
+        }
+    });
     let mut geom_max = 0.0f64;
     let mut geom_seen = false;
     scan_caps(&r.geom, combined, li, |_, caps| {
@@ -1020,6 +1052,7 @@ fn gate_g2(r: &Res, combined: &str, li: &LineIndex, measured_from: usize) -> Gat
     g.put("instance_misses", im_max);
     g.put("skipped_total", st_max);
     g.put("why_sum", ws_max);
+    g.put("empty_structures", empty_max);
     g.put("geom", geom_max);
     g.put("remap_active_miss", am_max);
     g.put("lru_evicted", le_max);
@@ -1421,14 +1454,17 @@ fn eval_cuts(
     out
 }
 
-/// The logs with harmless wording that shares words with a shortcut replaced by
-/// spaces. Only those words go: whatever else the line says is still checked.
-/// Lines and offsets stay the same.
-fn mask_harmless(r: &Res, combined: &str, li: &LineIndex) -> String {
-    let mut out = combined.as_bytes().to_vec();
-    for re in &r.harmless {
-        scan_caps(re, combined, li, |line, caps| {
-            if r.asked_true.is_match(li.line(line)) {
+/// The log without the counters that only share their name with a counter of the gates.
+fn mask_other_counters(r: &Res, log: &str) -> String {
+    mask(&LineIndex::new(log), &r.other_counters.iter().collect::<Vec<_>>(), |_| false)
+}
+
+/// The text with the first group (or all) of every match replaced by spaces, except on lines that `keep` picks.
+fn mask(li: &LineIndex, rules: &[&Regex], keep: impl Fn(&str) -> bool) -> String {
+    let mut out = li.text.as_bytes().to_vec();
+    for re in rules {
+        scan_caps(re, li.text, li, |line, caps| {
+            if keep(li.line(line)) {
                 return;
             }
             if let Some(words) = caps.get(1).or_else(|| caps.get(0)) {
@@ -1436,8 +1472,64 @@ fn mask_harmless(r: &Res, combined: &str, li: &LineIndex) -> String {
             }
         });
     }
-    String::from_utf8(out).unwrap_or_else(|_| combined.to_string())
+    String::from_utf8(out).unwrap_or_else(|_| li.text.to_string())
 }
+
+/// Sizes of 1280x720 that say nothing about a lowered resolution on this console.
+fn mask_sizes(r: &Res, text: &str, console: &str) -> String {
+    let mut rules = vec![&r.video_texture];
+    if console == "series-s" {
+        rules.extend(&r.series_s_size);
+    }
+    mask(&LineIndex::new(text), &rules, |_| false)
+}
+
+/// The logs with harmless wording that shares words with a shortcut replaced by
+/// spaces. Only those words go: whatever else the line says is still checked.
+/// Lines and offsets stay the same.
+fn mask_harmless(r: &Res, li: &LineIndex) -> String {
+    mask(li, &r.harmless.iter().collect::<Vec<_>>(), |line| r.asked_true.is_match(line))
+}
+
+/// Draws and dispatches that a build left out in one flight, as its own counter says at the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkippedDraws {
+    pub skipped: u64,
+    /// Those of `skipped` whose shaders were not ready in time.
+    pub not_ready: u64,
+    pub draws: u64,
+    pub dispatches: u64,
+}
+
+impl SkippedDraws {
+    /// The last count in a log. The numbers only grow during a flight.
+    fn read(r: &Res, log: &str) -> Option<SkippedDraws> {
+        let caps = r.skipped_draws.captures_iter(log).last()?;
+        let reasons: Vec<u64> = caps[3].split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        Some(SkippedDraws {
+            skipped: reasons.iter().sum(),
+            not_ready: reasons.get(SKIPPED_NOT_READY).copied().unwrap_or(0),
+            draws: caps[2].parse().ok()?,
+            dispatches: caps[1].parse().ok()?,
+        })
+    }
+
+    fn text(&self) -> String {
+        let why = match (self.skipped, self.not_ready) {
+            (0, _) => String::new(),
+            (all, late) if all == late => " (their shaders were not ready in time)".to_string(),
+            (_, late) => format!(" ({late} of them because their shaders were not ready in time)"),
+        };
+        format!("{} left out{why}, of {} draws and {} dispatches", self.skipped, self.draws, self.dispatches)
+    }
+
+    fn to_json(self) -> Value {
+        json!({"skipped": self.skipped, "notReady": self.not_ready, "draws": self.draws, "dispatches": self.dispatches})
+    }
+}
+
+/// Where QFV's list of reasons counts the pipelines that were not ready.
+const SKIPPED_NOT_READY: usize = 10;
 
 /// What the shader math rule of the current kit says about a game log: `Some(true)` when shader math was lowered,
 /// `Some(false)` when the log only says what the card can do (`native_16=true` or `false`), `None` when it says neither.
@@ -1446,7 +1538,7 @@ pub fn lowers_shader_math(log: &str) -> Option<bool> {
     let rule = parse_cuts(&cuts).into_iter().find(|cut| cut.what == "shader math lowered (16-bit / fast options)")?;
     let rule = Regex::new(&format!("(?i){}", rule.pattern)).ok()?;
     let log = strip_ansi(log);
-    if rule.is_match(&mask_harmless(res()?, &log, &LineIndex::new(&log))) {
+    if rule.is_match(&mask_harmless(res()?, &LineIndex::new(&log))) {
         return Some(true);
     }
     (log.contains("native_16=true") || log.contains("native_16=false")).then_some(false)
@@ -1470,6 +1562,7 @@ fn held_receipt() -> Audit {
         parity: hold(),
         findings: Vec::new(),
         readbacks: 0,
+        skipped_draws: [None, None],
     }
 }
 
@@ -1495,7 +1588,9 @@ pub fn audit(input: &Input) -> Audit {
     let cold_li = LineIndex::new(cold_text);
     let m_li = LineIndex::new(&measured);
 
-    let masked = mask_harmless(r, &combined, &li);
+    let masked = mask_sizes(r, &mask_harmless(r, &li), input.console);
+    let counters = mask_other_counters(r, &combined);
+    let cold_counters = mask_other_counters(r, cold_text);
 
     let mut readbacks = 0usize;
     let mut last_body_start = None;
@@ -1567,6 +1662,12 @@ pub fn audit(input: &Input) -> Audit {
             evidence: missing_keys.join(", "),
         });
     }
+    let skipped_draws = [&cold, &measured].map(|log| SkippedDraws::read(r, log));
+    for (flight, count) in ["warm-up", "measured"].into_iter().zip(skipped_draws) {
+        if let Some(count) = count {
+            findings.push(Finding { what: format!("Draws in the {flight} flight: {}", count.text()), evidence: String::new() });
+        }
+    }
 
     // Shortcut draw evidence: kit rule, findings not a G1 fail.
     let per_frame_max = readings
@@ -1578,7 +1679,7 @@ pub fn audit(input: &Input) -> Audit {
         readings.iter().map(|&(_, v)| v).sum::<f64>() / readings.len() as f64
     };
     let mut dropped_shortcut = 0.0f64;
-    scan_caps(&r.dropped_plain, &combined, &li, |_, caps| {
+    scan_caps(&r.dropped_plain, &counters, &li, |_, caps| {
         if let Some(v) = cap_f64(caps, 1) {
             if v > dropped_shortcut {
                 dropped_shortcut = v;
@@ -1611,8 +1712,8 @@ pub fn audit(input: &Input) -> Audit {
     }
     let drop_found = !reasons.is_empty();
 
-    let g1 = gate_g1(r, cold_text, &cold_li, scope, input.cold_cache_wiped, &cold_readings);
-    let g2 = gate_g2(r, &combined, &li, measured_from);
+    let g1 = gate_g1(r, &cold_counters, &cold_li, scope, input.cold_cache_wiped, &cold_readings);
+    let g2 = gate_g2(r, &counters, &li, measured_from);
     let g3 = gate_g3(r, &measured, &m_li, input.frames, input.completed);
     let g4 = gate_g4(r, &combined, &li);
     let item5 = gate_item5(r, &combined, &li, input.frame_generation_off, input.frames);
@@ -1705,6 +1806,7 @@ pub fn audit(input: &Input) -> Audit {
         parity,
         findings,
         readbacks,
+        skipped_draws,
     }
 }
 
@@ -1786,6 +1888,10 @@ impl Audit {
             "manualReviewRequired": manual_review,
             "findings": findings,
             "readbackCount": self.readbacks,
+            "skippedDraws": {
+                "warmup": self.skipped_draws[0].map(SkippedDraws::to_json),
+                "measured": self.skipped_draws[1].map(SkippedDraws::to_json),
+            },
         })
     }
 }
@@ -2240,6 +2346,82 @@ run complete\n";
         }
         let a = audit(&base(COLD_OK, &format!("{MEASURED_OK}refused=none\n")));
         assert_eq!((a.g2.status, a.g2.counts["refused"]), (GateStatus::Pass, 0.0));
+    }
+
+    /// QFV v0.4.0 uses the names of the gates' counters for other things.
+    #[test]
+    fn counters_of_qfv_with_the_same_name_are_no_lost_draws_and_no_refused_builds() {
+        let other = "INFO victory_vk::list: vk Bucket 3 drain counters (10 s) end_pass=60301 barriers=470253 coalesced=54568 dropped=22751 all_cmd_title=396624\n\
+INFO victory_gpu::vkrt::host::report: vk RT: 10 s cbs=616 defrag=on=1 slabs=88 moved=2268 no_room=6 swapped=2256 dropped=2549 named_after_evict=0\n\
+INFO victory_gpu::vk_tex::retire: vk texture retire (superseded, VICTORY_VK_TEX_RETIRE_SUPERSEDED=1; totals) reason=\"exit\" unlinked=254 dropped=221 deferred=0\n\
+INFO victory_vk::submit: vk submit split outside release_before (10 s totals) detile_vram=on=true n=164 mb=64 refused=139 big=0 cap_mb=32\n";
+        let a = audit(&base(&format!("{COLD_OK}{other}"), &format!("{MEASURED_OK}{other}")));
+        assert_eq!((a.g1.counts["dropped"], a.g2.counts["refused"], a.parity.counts["dropped_max"]), (0.0, 0.0, 0.0));
+        assert_eq!((a.g1.status, a.g2.status, a.parity.status), (GateStatus::Pass, GateStatus::Pass, GateStatus::Pass), "{}", a.g2.detail);
+        assert!(!a.parity.detail.contains("dropped counter"), "{}", a.parity.detail);
+        // A real one still counts, also on the same line.
+        let real = other.replace("dropped=22751", "dropped=22751 draws dropped=3").replace("refused=139", "refused=139 builds refused=4");
+        let a = audit(&base(&format!("{COLD_OK}{real}"), &format!("{MEASURED_OK}{real}")));
+        assert_eq!((a.g1.counts["dropped"], a.g2.counts["refused"], a.parity.counts["dropped_max"]), (3.0, 4.0, 3.0));
+        assert_eq!(a.g2.status, GateStatus::Fail);
+    }
+
+    #[test]
+    fn g2_does_not_count_structures_without_instances_as_left_out() {
+        let line = |sum: u32, tlas: &str| format!("{MEASURED_OK}vk RT: 10 s skipped=total={sum} why_sum={sum} blas=0/0/0 tlas={tlas} geom=0/0/0/0/0/0\n");
+        let a = audit(&base(COLD_OK, &line(1664, "1664/0/0")));
+        assert_eq!((a.g2.status, a.g2.counts["why_sum"], a.g2.counts["empty_structures"]), (GateStatus::Pass, 0.0, 1664.0), "{}", a.g2.detail);
+        // One that was not found, or that failed, is still left out.
+        let a = audit(&base(COLD_OK, &line(1667, "1664/2/1")));
+        assert_eq!((a.g2.status, a.g2.counts["why_sum"]), (GateStatus::Fail, 3.0));
+    }
+
+    #[test]
+    fn left_out_draws_are_shown_with_the_result_but_are_no_shortcut() {
+        let line = |draws: u64, late: u64, other: u64| format!("INFO victory_gpu::vklist::counters: vk lists (per 600 frames) recorded=5 executed=5 dispatches=57016701 draws={draws} skipped=[0, 0, 0, 0, 0, 0, 0, 0, {other}, 0, {late}, 0] waits=1800\n");
+        let cold = format!("{COLD_OK}{}", line(170_345_943, 34_830, 0));
+        // The numbers grow during a flight, so the last line has all of them.
+        let a = audit(&base(&cold, &format!("{MEASURED_OK}{}{}", line(594, 0, 0), line(174_788_247, 185, 0))));
+        assert_eq!(a.skipped_draws[1], Some(SkippedDraws { skipped: 185, not_ready: 185, draws: 174_788_247, dispatches: 57_016_701 }));
+        assert_eq!(a.findings.iter().map(|f| f.what.as_str()).collect::<Vec<_>>(), [
+            "Draws in the warm-up flight: 34830 left out (their shaders were not ready in time), of 170345943 draws and 57016701 dispatches",
+            "Draws in the measured flight: 185 left out (their shaders were not ready in time), of 174788247 draws and 57016701 dispatches"]);
+        assert_eq!((a.overall, a.parity.status), (Verdict::Pass, GateStatus::Pass));
+        let receipt = a.to_json("run", "2026-12-26T00:00:00Z", "COMPLETED");
+        assert_eq!(receipt["skippedDraws"]["measured"], json!({"skipped": 185, "notReady": 185, "draws": 174_788_247u64, "dispatches": 57_016_701}));
+        assert_eq!(receipt["skippedDraws"]["warmup"]["skipped"], 34_830);
+
+        let a = audit(&base(COLD_OK, &format!("{MEASURED_OK}{}", line(1000, 2, 5))));
+        assert!(a.findings[0].what.contains(": 7 left out (2 of them because"), "{}", a.findings[0].what);
+        let a = audit(&base(COLD_OK, &format!("{MEASURED_OK}{}", line(1000, 0, 0))));
+        assert!(a.findings[0].what.contains(": 0 left out, of 1000 draws"), "{}", a.findings[0].what);
+        // A build without this counter says nothing about it.
+        let a = audit(&base(COLD_OK, MEASURED_OK));
+        assert!(a.findings.is_empty() && a.to_json("run", "", "COMPLETED")["skippedDraws"]["measured"].is_null());
+    }
+
+    #[test]
+    fn a_720p_video_and_the_render_size_of_the_series_s_are_no_downscale() {
+        let video = "INFO victory_gpu::vkdesc::texture_source: vk: a video-plane-like texture in a slot (first 32) frame=1195 usage=SAMPLED draws=0 format=R8_UNORM size=1280x720 mips=1\n";
+        let own = [
+            "INFO victory_gpu::vklist::targets: vk: a depth target's image (r1w) what=\"clear\" texture=37 view_dxgi=20 extent=1280x720\n",
+            "INFO ReVIve::hooks: upscaler: the title's own FidelityFX path (the Series S's): its own render size, kept render=1280x720 output=1920x1080\n",
+            "INFO larp_gpu::fsr: FSR: the title's upscaler context made flags=0x29 max_render=1280x720 max_upscale=1920x1080 headers=\"4.1.1\"\n",
+            "INFO larp_gpu::fsr: FSR: the title's own path: its first dispatch (its render size and sharpening, as passed on) sharpen=false render=1280x720 upscale=1920x1080\n",
+        ];
+        let fired = |console: &'static str, line: &str| {
+            let log = format!("{MEASURED_OK}{line}");
+            let a = audit(&Input { console, ..base(COLD_OK, &log) });
+            a.parity.counts["downscale_detected"] == 1.0
+        };
+        assert!(!fired("series-s", video) && !fired("series-x", video));
+        for line in own {
+            assert!(!fired("series-s", line), "{line}");
+            assert!(fired("series-x", line), "the Series X renders higher: {line}");
+        }
+        for line in ["render size set to 1280x720\n", "INFO a depth target's image (r1w) extent=960x540\n", "video-plane-like texture in a slot size=1280x720 render=1280x720\n"] {
+            assert!(fired("series-s", line), "{line}");
+        }
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub(crate) struct Frame<'a> {
     pid: &'a str,
     pub(crate) start: i64,
     pub(crate) ms: f64,
+    /// Time in ms that the GPU worked on it. None when it was not measured.
+    pub(crate) gpu_busy: Option<f64>,
 }
 
 /// One zone of one round.
@@ -169,11 +171,13 @@ pub(crate) fn parse_frames(text: &str) -> Option<Frames<'_>> {
     let column = |name: &str| names.iter().position(|known| *known == name);
     let (start, ms, chain) = (column("CPUStartQPC")?, column(FRAME_COLUMN)?, column("SwapChainAddress")?);
     let (program, pid) = (column("Application")?, column("ProcessID")?);
+    let gpu = column("MsGPUBusy");
     let rows = lines.filter_map(|line| {
         let cells: Vec<&str> = line.split(',').map(str::trim).collect();
         if cells.len() != names.len() { return None; }
         let ms = cells[ms].parse::<f64>().ok().filter(|ms| ms.is_finite() && *ms > 0.0)?;
-        Some(Frame { line, chain: cells[chain], program: cells[program], pid: cells[pid], start: cells[start].parse().ok()?, ms })
+        let gpu_busy = gpu.and_then(|at| cells[at].parse::<f64>().ok()).filter(|ms| ms.is_finite() && *ms >= 0.0);
+        Some(Frame { line, chain: cells[chain], program: cells[program], pid: cells[pid], start: cells[start].parse().ok()?, ms, gpu_busy })
     }).collect();
     Some(Frames { header, rows })
 }

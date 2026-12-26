@@ -610,6 +610,9 @@ impl Flight {
             if let Some(values) = freecam::substitutes(&summary) {
                 checked.hold(&format!("this build does not offer the console's value, so the flight used {values}"));
             }
+            if let Some(note) = freecam::qfv_note(&self.victory_env) {
+                checked.findings.push(audit::Finding { what: note.into(), evidence: String::new() });
+            }
             let run_status = if report.is_some_and(|r| r.complete()) { "COMPLETED" } else { "FAILED" };
             let run_dir = flight.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let mut receipt = checked.to_json(&run_dir, &memguard::utc_now_rfc3339(), run_status);
@@ -716,20 +719,22 @@ pub(crate) fn tell_recorder(state: State<'_, AppState>, what: String, name: Stri
     match sent { Ok(()) => json!({"ok": true}), Err(message) => json!({"ok": false, "message": message}) }
 }
 
+/// The flight folder that the page named. Only one of Meridian's own flights, so the page cannot reach another folder.
+pub(crate) fn own_flight(root: &Path, dir: &str) -> Result<PathBuf, String> {
+    let flight = PathBuf::from(dir.trim());
+    let real = |path: &Path| fs::canonicalize(path).ok();
+    if real(root).is_none() || flight.parent().and_then(real) != real(root) || !flight.join("freecam.json").is_file() {
+        return Err(format!("Not a freecam flight: {}", display_path(&flight)));
+    }
+    Ok(flight)
+}
+
 /// Packs the results of a flight that has no ZIP, such as one an older Meridian flew.
 #[tauri::command]
 pub(crate) async fn zip_flight(dir: String) -> Value {
     let project = active_project(&read_state()).clone();
     let root = flights_root(&project);
-    let packed = tokio::task::spawn_blocking(move || {
-        let flight = PathBuf::from(dir.trim());
-        let real = |path: &Path| fs::canonicalize(path).ok();
-        // Only a flight of Meridian's own, so the page cannot pack another folder.
-        if real(&root).is_none() || flight.parent().and_then(real) != real(&root) || !flight.join("freecam.json").is_file() {
-            return Err(format!("Not a freecam flight: {}", display_path(&flight)));
-        }
-        flight_zip::write(&flight, &project)
-    }).await.unwrap_or_else(|err| Err(err.to_string()));
+    let packed = tokio::task::spawn_blocking(move || flight_zip::write(&own_flight(&root, &dir)?, &project)).await.unwrap_or_else(|err| Err(err.to_string()));
     match packed {
         Ok((zip, _)) => json!({"ok": true, "zip": display_path(&zip)}),
         Err(message) => json!({"ok": false, "message": message}),
@@ -755,9 +760,9 @@ pub(crate) async fn start_freecam(app: AppHandle, state: State<'_, AppState>, sl
 }
 
 /// Starts a queued freecam flight with the default console settings, 240 fps cap and warm-up.
-pub(crate) async fn start_selected_flight(app: AppHandle, state: &AppState, item: Value, queue_mode: bool) -> Result<Value, String> {
+pub(crate) async fn start_selected_flight(app: AppHandle, state: &AppState, item: Value, queue_mode: bool, console: Console) -> Result<Value, String> {
     let slug = text(&item, "slug").to_string();
-    launch_flight(app, AppStateParts::from(state), slug, vec![Console::DEFAULT], 240, false, (1, false), Some(item), queue_mode).await
+    launch_flight(app, AppStateParts::from(state), slug, vec![console], 240, false, (1, false), Some(item), queue_mode).await
 }
 
 async fn launch_flight(app: AppHandle, parts: AppStateParts, slug: String, consoles: Vec<Console>, fps_cap: u32, skip_warmup: bool, (repeats, wait_idle): (u32, bool), selected: Option<Value>, queue_mode: bool) -> Result<Value, String> {
@@ -888,7 +893,9 @@ fn prepare(sink: Arc<dyn EventSink>, state: AppStateParts, slug: String, fps_cap
         if fsr.is_none() {
             log(&*sink, "stderr", "Note: AMD's FSR files are not in the build destination (runtimes\\fsr). Setup downloads them. A build that needs them for the Series S picture, such as ReVIve, can't fly as a Series S without them.".into());
         }
-        freecam::victory_environment(&prefixes, fsr.as_deref())
+        let mut env = freecam::victory_environment(&prefixes, fsr.as_deref());
+        if freecam::is_qfv(&name, &source) { env.extend(freecam::qfv_environment(game_exe.parent())); }
+        env
     } else { Vec::new() };
     // Last, so a flight that is refused changes nothing in the driver.
     let nvidia_heap = ensure_nvidia_heap(resolve_build_config(project, &item, &slug).nvidia_heap_mb, &build_exe);
@@ -1003,6 +1010,7 @@ mod tests {
         let (runs, sink) = (Runs::new(dir.0.join("runs")), Arc::new(Heard::default()));
         let mut flight = flight(&dir.0, sink.clone(), Arc::new(Pretend { tool: tool(), line: "echo zone 6/6" }));
         flight.skip_warmup = false;
+        flight.victory_env = freecam::qfv_environment(None);
         flight.lock = runs.acquire().ok();
         let begun = flight.begin(&runs, Console::S);
         let id = begun.run_id().to_string();
@@ -1010,6 +1018,8 @@ mod tests {
         let record = runs.read(&id).unwrap();
         assert_eq!((&record["state"], &record["progress"], &record["message"]), (&json!("completed"), &json!(1.0), &Value::Null));
         for file in ["freecam.json", "gate_receipt.json", "warmup", "measured"] { assert!(dir.0.join("freecam").join(&id).join(file).exists(), "{file}"); }
+        let receipt = fs::read_to_string(dir.0.join("freecam").join(&id).join("gate_receipt.json")).unwrap();
+        assert!(receipt.contains("Temporary workaround for QFV: ASYNC_PIPELINES=1"), "{receipt}");
         let heard = sink.0.lock().unwrap();
         let last = heard.last().unwrap();
         assert_eq!((last.0.as_str(), &last.1["ok"], last.1["zips"].as_array().unwrap().len()), ("run:completed", &json!(true), 1));

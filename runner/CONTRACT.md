@@ -104,6 +104,7 @@ Seconds, metres and degrees. Yaw 0 is +Y and a left turn is positive. `t` starts
 
 - The game gets `-skipToIIS`, and its working folder is `--out`.
 - The runner presses Enter from 25 s after the start, every 12 s, until a player exists. The world must run within 900 s of non-compiling time (a game process using more than half of all logical processors over several seconds counts as compiling shaders, and so does a build whose shader preparation counts up, see below) and within 3 hours (10,800 s) total. While the game compiles shaders, progress lines of `loading` report it in `text` with the minutes since the start, about once per minute. `stop` ends the wait immediately.
+- If another window of the game's own processes has the focus, such as a hidden one, the runner puts the main window in front. It does so when a key is due and, until the route starts, once a second, and writes a line into `report.txt`. A key is still sent only while the main window is in front. If another program is in front, the runner only asks Windows, on the start screens.
 - A refusal (exit code 2) also writes `result.json`, except when `--out` cannot be used or is not empty.
 - If the game ends by itself, `status` is `failed`. After a crash with `0xC0000005` it is `not_judged`. Both use exit code 4.
 - `weather` is a name or a `0x` hash. A weather the title does not have fails the flight before anything is changed. After the flight the clock and the weather are set back to their earlier values; the title keeps that weather until it closes.

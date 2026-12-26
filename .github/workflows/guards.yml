@@ -74,6 +74,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: cargo check meridian & meridian-cli on Linux
         run: cargo check --workspace --locked --tests
+      - name: Test hardware detection and queue console selection on Linux
+        run: cargo test --locked -p meridian --lib -- linux_hardware_without_a_saved_run benchmark_console_defaults_to_s_and_accepts_x
 
   test:
     runs-on: windows-latest

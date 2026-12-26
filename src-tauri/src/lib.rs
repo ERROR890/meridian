@@ -19,6 +19,7 @@ mod console;
 mod family;
 mod fidelity;
 mod flight_backend;
+mod flight_frames;
 mod background;
 mod flight_load;
 mod flight_points;
@@ -3463,6 +3464,8 @@ fn full_state(project: &Value, state: &Value, live: Value, status: &str) -> Valu
             "testKit": test_kit,
             "testKitKey": kit_key,
             "testKitOptions": ["Freecam (Default)", KIT_LABEL],
+            "benchmarkConsole": project.get("benchmark_console").and_then(Value::as_str).unwrap_or(""),
+            "platform": std::env::consts::OS,
             "buildDir": project.get("build_dir").and_then(|v| v.as_str()).unwrap_or(""),
             "game": project.get("game").and_then(|v| v.as_str()).unwrap_or(""),
         },
@@ -5190,12 +5193,14 @@ fn prepare_run_for_opts(slug: Option<String>, queue_mode: bool, heap_override: O
     let explicit_profile = match cli_console {
         Some(CliKitConsole::Both) => None,
         Some(CliKitConsole::One(console)) => Some(console.id().to_string()),
-        None => bench_profile.as_ref()
+        None => project.get("benchmark_console").and_then(Value::as_str)
+            .and_then(|s| freecam::Console::parse(s).ok()).map(|c| c.id().to_string())
+            .or_else(|| bench_profile.as_ref()
             .and_then(|p| p.get("profile").or_else(|| p.get("kit_profile")).or_else(|| p.get("kitProfile")))
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
             .or_else(|| project.get("kit_profile").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
-            .map(normalize_profile),
+            .map(normalize_profile)),
     };
     let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(&target_slug).to_string();
     let revision = item.get("revision").and_then(|v| v.as_str()).unwrap_or("latest").to_string();
@@ -6185,7 +6190,7 @@ async fn run_task_loop(ctx: RunContext, first_child: tokio::process::Child, firs
             if !tried.insert(candidate_id.clone().unwrap_or_default()) { break; }
             if item_kit(project, &next_item) == "freecam" {
                 let state = app.state::<AppState>();
-                match freecam_run::start_selected_flight(app.clone(), &*state, next_item, true).await {
+                match freecam_run::start_selected_flight(app.clone(), &*state, next_item, true, benchmark_console(project)).await {
                     Ok(started) if started.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                         // The flight continues the queue when it ends.
                         return complete;
@@ -6378,14 +6383,15 @@ async fn spawn_run_inner(app: AppHandle, state: &State<'_, AppState>, slug: Opti
     if kit == "freecam" {
         if let Ok(mut q) = state.queue_running.lock() { *q = queue_mode; }
         if let Ok(mut ab) = state.abort_flag.lock() { *ab = false; }
-        match freecam_run::start_selected_flight(app.clone(), &*state, item, queue_mode).await {
+        let console = benchmark_console(active_project(&st));
+        match freecam_run::start_selected_flight(app.clone(), &*state, item, queue_mode, console).await {
             Ok(started) if started.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                 let name = started.get("name").and_then(|v| v.as_str()).unwrap_or("build").to_string();
                 let running = state.job_status.lock().ok().map(|status| status.clone())
                     .filter(|status| status.get("running").and_then(|v| v.as_bool()).unwrap_or(false));
                 let live = running.unwrap_or_else(|| json!({
                     "state": "FREECAM", "running": true, "elapsed": 0.0, "scene": "Starting",
-                    "retry": "", "frametime": "-", "draws": "-", "fps": "-", "vram": "-", "label": format!("Freecam {}", freecam::Console::DEFAULT.label())
+                    "retry": "", "frametime": "-", "draws": "-", "fps": "-", "vram": "-", "label": format!("Freecam {}", console.label())
                 }));
                 let st = read_state();
                 return Ok(json!({
@@ -6484,6 +6490,29 @@ async fn spawn_run_inner(app: AppHandle, state: &State<'_, AppState>, slug: Opti
         "message": format!("Running {}", name),
         "state": full_state(active_project(&st), &st, status_value, "Running"),
     }))
+}
+
+fn benchmark_console(project: &Value) -> freecam::Console {
+    project.get("benchmark_console").and_then(Value::as_str)
+        .and_then(|v| freecam::Console::parse(v).ok()).unwrap_or(freecam::Console::DEFAULT)
+}
+
+#[tauri::command]
+fn set_benchmark_console(state: State<'_, AppState>, console: String) -> Result<(), String> {
+    let _lock = run_record::lock_for_app()?;
+    if state.job_pid.lock().map_err(|_| "Run unavailable")?.is_some()
+        || *state.queue_running.lock().map_err(|_| "Queue unavailable")?
+        || *state.build_active.lock().map_err(|_| "Build unavailable")? {
+        return Err("Wait for the current build or queue to finish.".into());
+    }
+    let mut st = read_state();
+    let idx = active_index(&st);
+    st["projects"][idx]["benchmark_console"] = if console.is_empty() {
+        Value::Null
+    } else {
+        json!(freecam::Console::parse(&console)?.id())
+    };
+    write_state(&st)
 }
 
 #[tauri::command]
@@ -7243,6 +7272,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             pc_info::pc_spec,
+            pc_info::capture_readiness,
+            set_benchmark_console,
             freecam_run::freecam_state,
             freecam_run::start_recorder,
             freecam_run::tell_recorder,
@@ -7250,6 +7281,7 @@ pub fn run() {
             routes::delete_route,
             freecam_run::start_freecam,
             freecam_run::zip_flight,
+            flight_frames::flight_frames,
             load_project_state,
             save_project_settings,
             save_build_settings,
@@ -7302,6 +7334,13 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn benchmark_console_defaults_to_s_and_accepts_x() {
+        assert_eq!(benchmark_console(&json!({})), freecam::Console::S);
+        assert_eq!(benchmark_console(&json!({"benchmark_console": "series-x"})), freecam::Console::X);
+        assert_eq!(benchmark_console(&json!({"benchmark_console": null})), freecam::Console::S);
+    }
 
     fn write_test_zip(path: &Path, entries: &[(&str, String)]) {
         let file = fs::File::create(path).expect("create test zip");
@@ -8156,6 +8195,35 @@ mod tests {
         let mut left: Vec<String> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["fair.json", "prologue-warm.json"]);
+    }
+
+    /// QFV's temporary workaround. The kit records it like a switch that a crash search gave back.
+    #[cfg(windows)]
+    #[test]
+    fn the_kit_gives_only_qfv_its_own_wait_for_shaders_back() {
+        let tmp = TestDir::new("qfv-restore");
+        let kit = repo_assets().join(KIT_DIR);
+        let bundled = fs::read_to_string(kit.join("scripts/run_bench.ps1")).unwrap().replace("\r\n", "\n");
+        assert!(bundled.contains("$knownRestores = @(Get-FairKnownRestores $info $build $prefixes)\n"));
+        let start = bundled.find("function Reset-BenchAttemptState").unwrap();
+        let part = &bundled[start..start + bundled[start..].find("\nfunction Pre {").unwrap()];
+        let script = tmp.path().join("known.ps1");
+        fs::write(&script, format!(
+            "param($fair, $out)\n$ErrorActionPreference = 'Stop'\n. $fair\n$Restore = @()\n$prefixes = @('VICTORY')\n\
+             $restored = [System.Collections.Generic.List[string]]::new()\n$restores = [System.Collections.Generic.List[object]]::new()\n{part}\n\
+             foreach ($row in @('qfv-e7518f', ''), @('mine', 'https://git.lew.ooo/lew/QFV.git'), @('larp-6a9850', ''), @('notqfv', 'https://x/qfv-tools')) {{\n\
+             $info = [pscustomobject]@{{ source = $row[1] }}\n$knownRestores = @(Get-FairKnownRestores $info $row[0] $prefixes)\n\
+             Reset-BenchAttemptState\nReset-BenchAttemptState\n\
+             $value = @(Get-FairEnv $prefixes 'series-s' -Restore @($restored) | Where-Object {{ $_ -like 'VICTORY_ASYNC_PIPELINES=*' }})\n\
+             \"$($row[0]) $($restores.Count) $value $($restores.why)\" }}\n")).unwrap();
+        let done = Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script).arg(kit.join("fair/fair.ps1")).arg(tmp.path()).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        let said = String::from_utf8_lossy(&done.stdout).replace("\r\n", "\n");
+        let why = "temporary workaround: QFV freezes at the start of the world with it";
+        assert_eq!(said.lines().map(str::trim_end).collect::<Vec<_>>(), [
+            format!("qfv-e7518f 1 VICTORY_ASYNC_PIPELINES= {why}"), format!("mine 1 VICTORY_ASYNC_PIPELINES= {why}"),
+            "larp-6a9850 0 VICTORY_ASYNC_PIPELINES=0".into(), "notqfv 0 VICTORY_ASYNC_PIPELINES=0".into()]);
     }
 
     #[cfg(windows)]

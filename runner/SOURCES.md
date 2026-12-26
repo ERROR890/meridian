@@ -155,6 +155,7 @@ All pages are below `https://learn.microsoft.com/en-us/windows/win32/`. The date
 |---|---|
 | Everything that the probe already did: loading and calling the DLL, process and module lists, shared memory, page protection, crash handler and stack, PE header, closing the window, the event log | the probe's `SOURCES.md`, section 6 |
 | Bring the game's window to the front, and when Windows refuses that | `SetForegroundWindow` 2025-10-07 |
+| A hidden window of QFV's own process can have the focus on the start screen (class `sgaWindowClass`), and the runner's request for the main window is then refused | seen from outside in QFV v0.4.0, and repeated with the stand-in game: Windows answers 0 again and again to a process without the right to change the focus. The process that has the focus may always do it. So a thread in that process calls `SetForegroundWindow`, as another one loads the DLL. `AttachThreadInput` also works, but in our test it waited as long as the thread of the hidden window was busy |
 | Press Enter; other keys that are down can interfere | `SendInput` 2025-07-01 |
 | May this account capture? | `CheckTokenMembership` 2025-07-01: only an enabled group counts |
 | The processes that a build starts belong to one job object, which ends them with the runner | `CreateJobObjectW`, `AssignProcessToJobObject`, `IsProcessInJob`, `QueryInformationJobObject`, `JOBOBJECT_BASIC_LIMIT_INFORMATION` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), and `CREATE_SUSPENDED` in "Process Creation Flags" (from memory of these pages, no date noted) |

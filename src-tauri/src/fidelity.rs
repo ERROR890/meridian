@@ -140,6 +140,11 @@ mod tests {
     #[test]
     fn missing_draws_cost_points_once_and_by_their_average() {
         let dropped = |average: &str| json!({"what": format!("shortcut_or_override: draws dropped while their pipeline is missing (average {average} per frame over 386 readings)"), "evidence": ""});
+        // A build's own count of left-out draws is for the reader.
+        let counted = "Draws in the measured flight: 185 left out (their shaders were not ready in time), of 174788247 draws and 57016701 dispatches";
+        let noted = flight(json!([{"what": counted, "evidence": ""}]), json!({}));
+        assert_eq!((&of(&noted)["score"], &of(&noted)["notes"]), (&json!(100), &json!([counted])));
+        assert!(review(&noted).contains(&format!("Also noted:\n  {counted}\n")));
         let skipped = json!({"what": "shortcut_or_override: draws skipped while their pipeline is made (missing draws)", "evidence": ""});
         for (findings, cost) in [(json!([dropped("0.06")]), -1), (json!([skipped, dropped("2.10")]), -4), (json!([dropped("90.00"), skipped]), -10), (json!([skipped]), -1)] {
             assert_eq!(amounts(&flight(findings.clone(), json!({}))), [cost], "{findings}");

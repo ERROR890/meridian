@@ -16,7 +16,7 @@ use super::capture::Capture;
 use super::game::{self, Game, Image, Module, Section, Target};
 use super::record::Recording;
 use super::result::{Report, Status};
-use super::start_screens::{Desktop, Front, Presses, World};
+use super::start_screens::{Desktop, Front, Presses, World, own_in_front};
 use super::{Progress, evidence, look};
 use crate::flight::{Phase, Plan, TIMING, TRIES, Timing};
 use crate::judge::{self, Asked};
@@ -160,6 +160,7 @@ pub fn run(job: &Job, report: &mut Report) -> i32 {
         section: None,
         capture: None,
         phase: Cell::new("starting"),
+        front: Cell::new((None, Front::Other)),
         zone_ctx: None,
         active_zone: None,
         zone_failures: vec![],
@@ -185,6 +186,8 @@ pub(super) struct Run<'a> {
     pub(super) capture: Option<Capture>,
     /// The last phase that the caller was told.
     phase: Cell<&'static str>,
+    /// What was in front before the route, and when that was looked at.
+    front: Cell<(Option<Instant>, Front)>,
     /// `(zone_1based, total_zones, zone_name)` during a track run.
     zone_ctx: Option<(usize, usize, String)>,
     /// 0-based index of the zone currently running or last started.
@@ -282,6 +285,23 @@ impl Run<'_> {
             }
             Stop::Failed(e)
         })
+    }
+
+    /// Before the route, once a second: if another window of the game itself
+    /// has the focus, its main window gets it. Other programs keep theirs.
+    fn keep_front(&self) {
+        let (looked, last) = self.front.get();
+        if looked.is_some_and(|l| l.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        let front = self.job.desktop.front(&self.game);
+        self.front.set((Some(Instant::now()), front));
+        if front == Front::Own {
+            if last != Front::Own {
+                self.note(&own_in_front());
+            }
+            self.job.desktop.bring_to_front(&self.game);
+        }
     }
 
     /// Presses Enter on the start screens until image, player and running
@@ -590,6 +610,9 @@ impl Run<'_> {
                 captures = true;
                 self.note("PresentMon captures");
             }
+            if route_from.is_none() {
+                self.keep_front();
+            }
             let phase = shared.phase.load(SeqCst);
             if phase > Phase::Route as u32 && route_from.is_none() {
                 self.enter("route", &format!("flying {} for {route_s} s", route.name));
@@ -754,6 +777,9 @@ impl Run<'_> {
             if !*captures && capture_from.elapsed().as_secs_f64() > CAPTURE_STARTS_S {
                 *captures = true;
                 self.note("PresentMon captures");
+            }
+            if route_from.is_none() {
+                self.keep_front();
             }
             let seq = shared.zone_seq.load(SeqCst);
             let phase = if seq == z_num as u32 {
