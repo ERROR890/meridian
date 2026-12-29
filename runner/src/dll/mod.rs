@@ -18,6 +18,7 @@
 //! The hook, the order of calls and the commands' cells are QFV's method,
 //! which has them from steenax (see SOURCES.md).
 
+mod actors;
 mod calls;
 mod crash;
 mod flyer;
@@ -49,12 +50,15 @@ use crate::log::Log;
 use crate::ready::Gate;
 use crate::route::{ClockChangeParam, MAX_CLOCK_CHANGES, MAX_SAMPLES, Path, Sample};
 use crate::shared::{
-    ExplosionParam, MAGIC, MODE_RECORD, MODE_ROUTE, MODE_TRACK, Shared, StartParams, ZoneParams,
-    fault,
+    ActorParam, ExplosionParam, MAGIC, MODE_RECORD, MODE_ROUTE, MODE_TRACK, Shared, StartParams,
+    WeatherChangeParam, ZoneParams, does, fault,
 };
 use crate::steer::Free;
 use crate::title;
-use crate::track::{MAX_EXPLOSION_KIND, MAX_EXPLOSIONS};
+use crate::track::{
+    CRASH_S, MAX_ACTOR_SPEED, MAX_ACTORS, MAX_DENSITY, MAX_EXPLOSION_KIND, MAX_EXPLOSIONS,
+    MAX_WEATHER_CHANGES,
+};
 
 /// `stop` waits longer than the supervisor needs in the worst case.
 const STOP_WAIT: Duration = Duration::from_secs(30);
@@ -250,7 +254,7 @@ fn open_log(p: &StartParams, header: String) -> Result<std::fs::File, u32> {
 ///
 /// # Safety
 /// `params` points to a [`ZoneParams`] in this process, followed by its
-/// samples, clock changes and explosions.
+/// samples, clock changes, explosions, weather changes and actors.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn begin_zone(params: *const ZoneParams) -> u32 {
     // SAFETY: as promised by the caller.
@@ -285,29 +289,44 @@ unsafe fn begin_zone_inner(params: *const ZoneParams) -> Result<(), u32> {
         && p.unused == 0
         // As the track file: explosions are placed from the player, who must live.
         && (p.explosions == 0 || (p.has_place == 1 && p.invincible == 1))
+        && (p.actors == 0 || p.has_place == 1)
         && (p.has_traffic == 0
-            || (p.traffic_factor.is_finite() && (0.0..=1.0).contains(&p.traffic_factor)));
+            || [p.traffic_factor, p.people_factor].iter().all(|f| (0.0..=MAX_DENSITY).contains(f)));
     if !good {
         return Err(fault::BAD_ZONE);
     }
     let count = p.samples as usize;
     let cc_count = p.clock_changes as usize;
     let blasts = p.explosions as usize;
-    if count > MAX_SAMPLES || cc_count > MAX_CLOCK_CHANGES || blasts > MAX_EXPLOSIONS {
+    let (weathers, people) = (p.weather_changes as usize, p.actors as usize);
+    if count > MAX_SAMPLES
+        || cc_count > MAX_CLOCK_CHANGES
+        || blasts > MAX_EXPLOSIONS
+        || weathers > MAX_WEATHER_CHANGES
+        || people > MAX_ACTORS
+    {
         return Err(fault::BAD_ZONE);
     }
-    // SAFETY: the starter placed samples, clock changes and explosions right
-    // after `ZoneParams`.
+    // SAFETY: the starter placed samples, clock changes, explosions, weather
+    // changes and actors right after `ZoneParams`.
     let samples_ptr = unsafe { params.add(1).cast::<Sample>() };
     let samples = unsafe { std::slice::from_raw_parts(samples_ptr, count) };
     let cc_ptr = unsafe { samples_ptr.add(count).cast::<ClockChangeParam>() };
     let clock_changes = unsafe { std::slice::from_raw_parts(cc_ptr, cc_count) }.to_vec();
     let blast_ptr = unsafe { cc_ptr.add(cc_count).cast::<ExplosionParam>() };
     let explosions = unsafe { std::slice::from_raw_parts(blast_ptr, blasts) }.to_vec();
+    let weather_ptr = unsafe { blast_ptr.add(blasts).cast::<WeatherChangeParam>() };
+    let weather_changes = unsafe { std::slice::from_raw_parts(weather_ptr, weathers) }.to_vec();
+    let actor_ptr = unsafe { weather_ptr.add(weathers).cast::<ActorParam>() };
+    let actors = unsafe { std::slice::from_raw_parts(actor_ptr, people) }.to_vec();
     let sound =
         |e: &ExplosionParam| e.t.is_finite() && e.t >= 0.0 && e.pos.iter().all(|v| v.is_finite());
     if !explosions.iter().all(|e| sound(e) && e.kind <= MAX_EXPLOSION_KIND)
         || !explosions.is_sorted_by(|a, b| a.t <= b.t)
+        || !weather_changes.iter().all(|c| c.t > 0.0 && c.t.is_finite() && c.weather != 0)
+        || !weather_changes.is_sorted_by(|a, b| a.t < b.t)
+        || !actors.iter().all(actor_is_sound)
+        || !actors.is_sorted_by(|a, b| a.t <= b.t)
     {
         return Err(fault::BAD_ZONE);
     }
@@ -325,10 +344,13 @@ unsafe fn begin_zone_inner(params: *const ZoneParams) -> Result<(), u32> {
         settle_s: p.settle_s,
         invincible: p.invincible == 1,
         no_wanted: p.no_wanted == 1,
-        traffic: (p.has_traffic == 1).then_some(p.traffic_factor as f32),
+        traffic: (p.has_traffic == 1)
+            .then(|| [p.traffic_factor, p.people_factor].map(|f| f as f32)),
         probe_ground: p.probe_ground == 1,
         map_ground: p.probe_ground == 2,
         explosions,
+        weather_changes,
+        actors,
     };
     let mut slot = NEXT_ZONE.lock().map_err(|_| fault::PANIC)?;
     *slot = Some(req);
@@ -339,6 +361,19 @@ unsafe fn begin_zone_inner(params: *const ZoneParams) -> Result<(), u32> {
     }
     ZONE_CMD.store(ZONE_START, SeqCst);
     Ok(())
+}
+
+fn actor_is_sound(a: &ActorParam) -> bool {
+    let numbers = a.pos.iter().chain(&a.to).chain([&a.heading_rad]);
+    let (drives, crashes) = (a.does == does::DRIVE, a.does == does::CRASH);
+    a.t >= 0.0
+        && a.t.is_finite()
+        && a.model != 0
+        && (a.does as usize) < does::NAMES.len()
+        && numbers.copied().all(f32::is_finite)
+        && (a.driver != 0) == drives
+        && (0.0..=MAX_ACTOR_SPEED).contains(&f64::from(a.speed))
+        && if crashes { CRASH_S.contains(&a.for_s) } else { a.for_s == 0.0 }
 }
 
 /// Ends the active zone in track mode, gives back its camera, clock and

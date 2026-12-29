@@ -247,6 +247,8 @@ impl Run<'_> {
                 clock_changes: route.clock_changes.clone(),
                 place: None,
                 explosions: vec![],
+                weather_changes: vec![],
+                actors: vec![],
             },
         );
         report.camera(&v);

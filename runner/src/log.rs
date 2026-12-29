@@ -17,6 +17,9 @@
 //! K <i> <j> <ground> <water> <road>      a cell of the map: `MAP_CELL_M` times i is x, times
 //!                                    j is y; road is 1, 0 or `-`
 //! X <route s> <x> <y> <z> <kind>     an explosion was set off
+//! Q <route s> <asked> <meant>        the weather was changed on the route
+//! A <actor> <what> <route s> <x> <y> <z>  something about a person or vehicle of the
+//!                                    zone, see `ActorEvent`; 0 s is also before the route
 //! V <zone> <bits>                    end of a zone in a track
 //! Z RELEASED | NOT-RELEASED <bits>   the last line: is everything given back, and
 //!                                    `shared::fault` bits, 0 if nothing went wrong
@@ -92,6 +95,38 @@ pub struct MapCell {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeatherSet {
+    pub t: f64,
+    pub asked: u32,
+    pub meant: u32,
+}
+
+/// What happened to a person or vehicle that a zone has put into the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActorEvent {
+    /// Its place in the zone's list.
+    pub actor: u32,
+    /// One of [`event`].
+    pub what: u32,
+    pub t: f64,
+    /// Where it was then.
+    pub pos: [f32; 3],
+}
+
+pub mod event {
+    pub const MADE: u32 = 0;
+    /// What it is there for has begun.
+    pub const ACTS: u32 = 1;
+    /// It was given its weapon.
+    pub const ARMED: u32 = 2;
+    /// It uses an activity spot of the place.
+    pub const AT_SPOT: u32 = 3;
+    pub const EXPLODED: u32 = 4;
+    /// The title has taken it away.
+    pub const GONE: u32 = 5;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Record {
     /// Before the first phase: what the title reports while we only wait.
     Look(Look),
@@ -129,6 +164,8 @@ pub enum Record {
     Map(MapCell),
     /// With the time on the route at which it was set off.
     Explosion(ExplosionParam),
+    WeatherSet(WeatherSet),
+    Actor(ActorEvent),
 }
 
 impl Record {
@@ -156,6 +193,10 @@ impl Record {
             }
             Record::Explosion(ExplosionParam { t, pos, kind }) => {
                 format!("X {t} {} {kind}", three(*pos))
+            }
+            Record::WeatherSet(WeatherSet { t, asked, meant }) => format!("Q {t} {asked} {meant}"),
+            Record::Actor(ActorEvent { actor, what, t, pos }) => {
+                format!("A {actor} {what} {t} {}", three(*pos))
             }
         }
     }
@@ -227,6 +268,8 @@ pub struct Log {
     pub probes: Vec<Probe>,
     pub map: Vec<MapCell>,
     pub explosions: Vec<ExplosionParam>,
+    pub weather_changes: Vec<WeatherSet>,
+    pub actors: Vec<ActorEvent>,
     pub release: Option<i64>,
     /// The last line's bits; none if the log just ends.
     pub end: Option<u32>,
@@ -447,6 +490,17 @@ impl Log {
                 t: num(&w, 0)?,
                 pos: v(1)?,
                 kind: num(&w, 4)?,
+            }),
+            ("Q", 3) => self.weather_changes.push(WeatherSet {
+                t: num(&w, 0)?,
+                asked: num(&w, 1)?,
+                meant: num(&w, 2)?,
+            }),
+            ("A", 6) => self.actors.push(ActorEvent {
+                actor: num(&w, 0)?,
+                what: num(&w, 1)?,
+                t: num(&w, 2)?,
+                pos: v(3)?,
             }),
             ("R", 1) if self.release.is_none() => self.release = Some(num(&w, 0)?),
             ("Z", 2) => {

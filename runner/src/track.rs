@@ -9,8 +9,8 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::Digest as _;
 
-use crate::route::{MAX_PLACE_M, Route};
-use crate::shared::ExplosionParam;
+use crate::route::{MAX_PLACE_M, Route, hash_of};
+use crate::shared::{ActorParam, ExplosionParam, WeatherChangeParam, does};
 
 pub const MAX_ZONES: usize = 64;
 pub const MAX_SETTLE_S: f64 = 300.0;
@@ -19,6 +19,15 @@ const MAX_ENEMY_OFFSET_M: f64 = 1000.0;
 pub const MAX_EXPLOSIONS: usize = 256;
 /// The title's table of explosions has no more entries than this.
 pub const MAX_EXPLOSION_KIND: u32 = 255;
+pub const MAX_WEATHER_CHANGES: usize = 32;
+/// People and vehicles of one zone.
+pub const MAX_ACTORS: usize = 128;
+/// So many times the title's own number of vehicles or people can be asked for.
+pub const MAX_DENSITY: f64 = 3.0;
+const MAX_ACTOR_OFFSET_M: f64 = 2000.0;
+pub const MAX_ACTOR_SPEED: f64 = 60.0;
+/// How long a `crash` can be on its way.
+pub const CRASH_S: std::ops::RangeInclusive<f64> = 0.5..=60.0;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -38,31 +47,46 @@ impl Place {
     }
 }
 
-/// How many vehicles and pedestrians are kept for a zone.
+/// How many vehicles and pedestrians are kept for a zone, against the title's
+/// own number of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Traffic {
     #[default]
     Natural,
-    Factor(f64),
+    Factor {
+        vehicles: f64,
+        people: f64,
+    },
 }
 
 impl<'de> Deserialize<'de> for Traffic {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
-        #[serde(untagged)]
+        #[serde(deny_unknown_fields)]
+        struct Both {
+            vehicles: f64,
+            people: f64,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged, expecting = "traffic is \"natural\", a number, or vehicles and people")]
         enum Raw {
             Word(String),
             Number(f64),
+            Both(Both),
         }
-        match Raw::deserialize(d)? {
-            Raw::Word(w) if w == "natural" => Ok(Traffic::Natural),
+        let (vehicles, people) = match Raw::deserialize(d)? {
+            Raw::Word(w) if w == "natural" => return Ok(Traffic::Natural),
             Raw::Word(w) => {
-                Err(serde::de::Error::custom(format!("traffic {w:?} is not \"natural\"")))
+                return Err(serde::de::Error::custom(format!("traffic {w:?} is not \"natural\"")));
             }
-            Raw::Number(f) if f.is_finite() && (0.0..=1.0).contains(&f) => Ok(Traffic::Factor(f)),
-            Raw::Number(f) => {
-                Err(serde::de::Error::custom(format!("traffic factor {f} is not in 0..=1")))
-            }
+            Raw::Number(f) => (f, f),
+            Raw::Both(b) => (b.vehicles, b.people),
+        };
+        match [vehicles, people].iter().find(|f| !(0.0..=MAX_DENSITY).contains(*f)) {
+            None => Ok(Traffic::Factor { vehicles, people }),
+            Some(f) => Err(serde::de::Error::custom(format!(
+                "traffic factor {f} is not in 0..={MAX_DENSITY}"
+            ))),
         }
     }
 }
@@ -71,7 +95,14 @@ impl Serialize for Traffic {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match *self {
             Traffic::Natural => s.serialize_str("natural"),
-            Traffic::Factor(f) => s.serialize_f64(f),
+            Traffic::Factor { vehicles, people } if vehicles == people => s.serialize_f64(people),
+            Traffic::Factor { vehicles, people } => {
+                use serde::ser::SerializeStruct;
+                let mut both = s.serialize_struct("Traffic", 2)?;
+                both.serialize_field("vehicles", &vehicles)?;
+                both.serialize_field("people", &people)?;
+                both.end()
+            }
         }
     }
 }
@@ -108,6 +139,64 @@ pub struct Explosion {
     pub kind: u32,
 }
 
+/// From second `t` of the route on, `weather` is held.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeatherChange {
+    pub t: f64,
+    pub weather: String,
+    pub weather_hash: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeatherChangeFile {
+    t: f64,
+    weather: String,
+}
+
+/// Metres from the zone's `place`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Offset {
+    pub east_m: f64,
+    pub north_m: f64,
+    #[serde(default)]
+    pub up_m: f64,
+}
+
+/// A person or a vehicle that the zone puts into the world.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Actor {
+    pub t: f64,
+    /// One of [`does`].
+    pub does: u32,
+    pub model: u64,
+    pub at: Offset,
+    pub heading_deg: f64,
+    pub driver: Option<u64>,
+    pub speed_mps: Option<f64>,
+    pub to: Option<Offset>,
+    pub for_s: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActorFile {
+    t: f64,
+    does: String,
+    model: String,
+    east_m: f64,
+    north_m: f64,
+    #[serde(default)]
+    up_m: f64,
+    #[serde(default)]
+    heading_deg: f64,
+    driver: Option<String>,
+    speed_mps: Option<f64>,
+    to: Option<Offset>,
+    for_s: Option<f64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub invincible: bool,
@@ -122,6 +211,9 @@ pub struct Scene {
     pub enemies: Vec<Enemy>,
     /// In the order of their times.
     pub explosions: Vec<Explosion>,
+    pub weather_changes: Vec<WeatherChange>,
+    /// In the order of their times.
+    pub actors: Vec<Actor>,
 }
 
 impl Scene {
@@ -167,6 +259,10 @@ struct SceneFile {
     enemies: Vec<EnemyFile>,
     #[serde(default)]
     explosions: Vec<Explosion>,
+    #[serde(default)]
+    weather_changes: Vec<WeatherChangeFile>,
+    #[serde(default)]
+    actors: Vec<ActorFile>,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +307,32 @@ impl Zone {
             kind: e.kind,
         };
         self.scene.explosions.iter().map(world).collect()
+    }
+
+    /// The zone's people and vehicles, the same way.
+    pub fn actors(&self) -> Vec<ActorParam> {
+        let Some(at) = self.place else { return vec![] };
+        let world =
+            |o: Offset| [at.x + o.east_m, at.y + o.north_m, at.z + o.up_m].map(|v| v as f32);
+        let param = |a: &Actor| ActorParam {
+            t: a.t,
+            for_s: a.for_s.unwrap_or(0.0),
+            model: a.model,
+            driver: a.driver.unwrap_or(0),
+            pos: world(a.at),
+            heading_rad: a.heading_deg.to_radians() as f32,
+            to: a.to.map_or([0.0; 3], world),
+            speed: a.speed_mps.unwrap_or(0.0) as f32,
+            does: a.does,
+            unused: 0,
+        };
+        self.scene.actors.iter().map(param).collect()
+    }
+
+    pub fn weather_changes(&self) -> Vec<WeatherChangeParam> {
+        let param =
+            |c: &WeatherChange| WeatherChangeParam { t: c.t, weather: c.weather_hash, unused: 0 };
+        self.scene.weather_changes.iter().map(param).collect()
     }
 }
 
@@ -305,17 +427,14 @@ fn parse_scene(s: SceneFile, route_s: f64, has_place: bool) -> Result<Scene, Str
         return Err(format!("more than {MAX_ENEMIES} enemies"));
     }
     check_explosions(&s, route_s, has_place)?;
+    let weather_changes = parse_weather_changes(s.weather_changes, route_s)?;
+    let actors = parse_actors(s.actors, route_s, has_place, s.invincible)?;
     let mut enemies = Vec::with_capacity(s.enemies.len());
     for (i, e) in s.enemies.into_iter().enumerate() {
         if !e.t.is_finite() || !(0.0..=route_s).contains(&e.t) {
             return Err(format!("enemies[{i}] t={} is outside 0..={route_s}", e.t));
         }
-        let hex =
-            e.model.strip_prefix("0x").or_else(|| e.model.strip_prefix("0X")).unwrap_or(&e.model);
-        let model_hash = u64::from_str_radix(hex, 16)
-            .ok()
-            .filter(|h| *h != 0)
-            .ok_or_else(|| format!("enemies[{i}] model {:?} is not a 64-bit hex hash", e.model))?;
+        let model_hash = model_hash(&e.model).map_err(|why| format!("enemies[{i}] {why}"))?;
         if !e.east_m.is_finite()
             || !e.north_m.is_finite()
             || e.east_m.abs() > MAX_ENEMY_OFFSET_M
@@ -341,6 +460,120 @@ fn parse_scene(s: SceneFile, route_s: f64, has_place: bool) -> Result<Scene, Str
         gang_war: s.gang_war,
         enemies,
         explosions: s.explosions,
+        weather_changes,
+        actors,
+    })
+}
+
+fn model_hash(text: &str) -> Result<u64, String> {
+    let hex = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
+    u64::from_str_radix(hex, 16)
+        .ok()
+        .filter(|h| *h != 0)
+        .ok_or_else(|| format!("model {text:?} is not a 64-bit hex hash"))
+}
+
+fn parse_weather_changes(
+    all: Vec<WeatherChangeFile>,
+    route_s: f64,
+) -> Result<Vec<WeatherChange>, String> {
+    if all.len() > MAX_WEATHER_CHANGES {
+        return Err(format!("more than {MAX_WEATHER_CHANGES} weather changes"));
+    }
+    let mut before = 0.0;
+    let one = |(i, c): (usize, WeatherChangeFile)| {
+        if !(c.t > before && c.t < route_s) {
+            return Err(format!(
+                "weather_changes[{i}] t={} must grow strictly inside (0, {route_s})",
+                c.t
+            ));
+        }
+        before = c.t;
+        let weather_hash = hash_of(&c.weather).ok_or_else(|| {
+            format!("weather_changes[{i}] {:?} is neither a name nor 0x and a hash", c.weather)
+        })?;
+        Ok(WeatherChange { t: c.t, weather: c.weather, weather_hash })
+    };
+    all.into_iter().enumerate().map(one).collect()
+}
+
+/// Like explosions, actors are placed from the zone's `place`. The player has
+/// to be safe from those that shoot or explode.
+fn parse_actors(
+    all: Vec<ActorFile>,
+    route_s: f64,
+    has_place: bool,
+    invincible: bool,
+) -> Result<Vec<Actor>, String> {
+    if all.is_empty() {
+        return Ok(vec![]);
+    }
+    if all.len() > MAX_ACTORS {
+        return Err(format!("more than {MAX_ACTORS} actors"));
+    }
+    if !has_place {
+        return Err("actors need a place: they are given in metres from it".into());
+    }
+    let mut before = 0.0;
+    let one = |(i, a): (usize, ActorFile)| {
+        let actor = parse_actor(a, route_s, invincible).map_err(|e| format!("actors[{i}] {e}"))?;
+        if actor.t < before {
+            return Err(format!("actors[{i}] t={} is before the one ahead of it", actor.t));
+        }
+        before = actor.t;
+        Ok(actor)
+    };
+    all.into_iter().enumerate().map(one).collect()
+}
+
+fn parse_actor(a: ActorFile, route_s: f64, invincible: bool) -> Result<Actor, String> {
+    let does = does::NAMES
+        .iter()
+        .position(|n| *n == a.does)
+        .ok_or_else(|| format!("does {:?} is none of {}", a.does, does::NAMES.join(", ")))?
+        as u32;
+    if !(0.0..=route_s).contains(&a.t) {
+        return Err(format!("t={} is outside 0..={route_s}", a.t));
+    }
+    let at = Offset { east_m: a.east_m, north_m: a.north_m, up_m: a.up_m };
+    let far = |o: &Offset| {
+        [o.east_m, o.north_m, o.up_m].iter().any(|v| !v.is_finite() || v.abs() > MAX_ACTOR_OFFSET_M)
+    };
+    if far(&at) || a.to.as_ref().is_some_and(far) || !(-360.0..=360.0).contains(&a.heading_deg) {
+        return Err("offset or heading is out of range".into());
+    }
+    let (drives, crashes) = (does == does::DRIVE, does == does::CRASH);
+    if a.driver.is_some() != drives || a.speed_mps.is_some() != drives {
+        return Err("driver and speed_mps belong to \"drive\", and it needs both".into());
+    }
+    if a.to.is_some() != crashes || a.for_s.is_some() != crashes {
+        return Err("to and for_s belong to \"crash\", and it needs both".into());
+    }
+    if a.speed_mps.is_some_and(|v| !(0.0..=MAX_ACTOR_SPEED).contains(&v)) {
+        return Err(format!("speed_mps is not in 0..={MAX_ACTOR_SPEED}"));
+    }
+    if let Some(s) = a.for_s
+        && !(CRASH_S.contains(&s) && a.t + s <= route_s)
+    {
+        return Err(format!(
+            "for_s={s} is not in {}..={}, or ends after the route",
+            CRASH_S.start(),
+            CRASH_S.end()
+        ));
+    }
+    if !invincible && matches!(does, does::GANG_A | does::GANG_B | does::CRASH) {
+        return Err("needs invincible: the player stands near it".into());
+    }
+    Ok(Actor {
+        t: a.t,
+        does,
+        model: model_hash(&a.model)?,
+        at,
+        heading_deg: a.heading_deg,
+        driver: a.driver.as_deref().map(model_hash).transpose()?,
+        speed_mps: a.speed_mps,
+        to: a.to,
+        for_s: a.for_s,
     })
 }
 
@@ -417,6 +650,8 @@ fn combined_sha256(track_sha: &str, zones: &[Zone]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NATURAL: Traffic = Traffic::Factor { vehicles: 1.0, people: 1.0 };
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let now =
@@ -513,6 +748,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A track with one zone of 5 s and this scene.
+    fn scene(place: &str, scene: &str) -> String {
+        format!(
+            r#"{{"schema":1,"name":"x","origin":"o","zones":[{{"route":"a.json",{place}"scene":{{{scene}}}}}]}}"#
+        )
+    }
+
+    const CAST: &str = r#""invincible":true,"traffic":{"vehicles":2.5,"people":3.0},
+        "weather_changes":[{"t":1.0,"weather":"RAIN"},{"t":2.5,"weather":"0x0000004d"}],
+        "actors":[
+            {"t":0.0,"does":"dance","model":"0x9a","east_m":1.0,"north_m":2.0},
+            {"t":0.0,"does":"drive","model":"2b","driver":"9a","speed_mps":20.0,
+             "east_m":-4.0,"north_m":0.0,"up_m":0.5,"heading_deg":180.0},
+            {"t":1.5,"does":"crash","model":"2c","east_m":0.0,"north_m":300.0,"up_m":120.0,
+             "to":{"east_m":0.0,"north_m":30.0},"for_s":3.0}]"#;
+
+    #[test]
+    fn people_vehicles_and_weather_come_out_as_the_dll_takes_them() {
+        let dir = temp_dir("cast");
+        std::fs::write(dir.join("a.json"), ROUTE_A).unwrap();
+        let tp = dir.join("t.json");
+        std::fs::write(&tp, scene(PLACE, CAST)).unwrap();
+        let track = Track::load(&tp).unwrap();
+        assert!(track.check_supported().is_ok());
+        let zone = &track.zones[0];
+        assert_eq!(zone.scene.traffic, Traffic::Factor { vehicles: 2.5, people: 3.0 });
+        let weather = |t, weather| WeatherChangeParam { t, weather, unused: 0 };
+        let rain = crate::title::hash("RAIN");
+        assert_eq!(zone.weather_changes(), [weather(1.0, rain), weather(2.5, 77)]);
+        let dancer = ActorParam {
+            t: 0.0,
+            for_s: 0.0,
+            model: 0x9a,
+            driver: 0,
+            pos: [101.0, -198.0, 10.0],
+            heading_rad: 0.0,
+            to: [0.0; 3],
+            speed: 0.0,
+            does: does::DANCE,
+            unused: 0,
+        };
+        let car = ActorParam {
+            model: 0x2b,
+            driver: 0x9a,
+            pos: [96.0, -200.0, 10.5],
+            heading_rad: std::f32::consts::PI,
+            speed: 20.0,
+            does: does::DRIVE,
+            ..dancer
+        };
+        let plane = ActorParam {
+            t: 1.5,
+            for_s: 3.0,
+            model: 0x2c,
+            pos: [100.0, 100.0, 130.0],
+            to: [100.0, -170.0, 10.0],
+            does: does::CRASH,
+            ..dancer
+        };
+        assert_eq!(zone.actors(), [dancer, car, plane]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_casts_are_refused() {
+        let dir = temp_dir("badcast");
+        std::fs::write(dir.join("a.json"), ROUTE_A).unwrap();
+        let tp = dir.join("t.json");
+        for (from, to, why) in [
+            ("\"people\":3.0", "\"people\":3.1", "not in 0..=3"),
+            ("\"people\":3.0", "\"people\":3.0,\"dogs\":1", "traffic"),
+            ("\"t\":1.0,\"weather\"", "\"t\":2.5,\"weather\"", "weather_changes[1] t=2.5"),
+            ("\"t\":1.0,\"weather\"", "\"t\":0.0,\"weather\"", "weather_changes[0] t=0"),
+            ("RAIN", "a b", "neither a name"),
+            ("dance", "dances", "is none of stand, wander"),
+            ("0x9a", "0", "not a 64-bit hex hash"),
+            ("\"driver\":\"9a\",", "", "belong to \"drive\""),
+            ("\"speed_mps\":20.0", "\"speed_mps\":61.0", "speed_mps"),
+            (",\"for_s\":3.0", "", "belong to \"crash\""),
+            ("\"for_s\":3.0", "\"for_s\":4.0", "ends after the route"),
+            ("\"t\":1.5", "\"t\":5.5", "outside 0..=5"),
+            ("\"t\":0.0,\"does\":\"dance\"", "\"t\":0.1,\"does\":\"dance\"", "is before"),
+            ("\"north_m\":300.0", "\"north_m\":2300.0", "out of range"),
+            ("\"invincible\":true", "\"invincible\":false", "needs invincible"),
+        ] {
+            assert!(CAST.contains(from), "{from}");
+            std::fs::write(&tp, scene(PLACE, &CAST.replacen(from, to, 1))).unwrap();
+            let e = Track::load(&tp).unwrap_err();
+            assert!(e.contains(why), "{to}: {e}");
+        }
+        std::fs::write(&tp, scene("", CAST)).unwrap();
+        assert!(Track::load(&tp).unwrap_err().contains("actors need a place"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn bad_tracks_are_refused() {
         let dir = temp_dir("bad");
@@ -539,7 +869,7 @@ mod tests {
                 "place",
             ),
             (
-                r#"{"schema":1,"name":"x","origin":"o","zones":[{"route":"a.json","scene":{"traffic":1.5}}]}"#,
+                r#"{"schema":1,"name":"x","origin":"o","zones":[{"route":"a.json","scene":{"traffic":3.5}}]}"#,
                 "traffic",
             ),
             (
@@ -628,7 +958,7 @@ mod tests {
         // The plaza has the explosions, and a player who lives through them.
         let plaza = &heavy.zones[1];
         assert!(plaza.scene.invincible && plaza.scene.no_wanted);
-        assert_eq!(plaza.scene.traffic, Traffic::Factor(1.0));
+        assert_eq!(plaza.scene.traffic, NATURAL);
         let blasts = plaza.explosions();
         assert_eq!((blasts.len(), blasts[0].t, blasts[75].t), (76, 4.0, 56.5));
         let (at, far) = (plaza.place.unwrap(), |v: f32, o: f64| (f64::from(v) - o).abs());
@@ -638,12 +968,27 @@ mod tests {
         assert_eq!((&third.route_sha256, third.place), (&sixth.route_sha256, sixth.place));
         assert!(third.scene == Scene::default());
 
+        let kit = Track::load(&routes.join("meridian-kit.json")).unwrap();
+        assert!(kit.check_supported().is_ok());
+        let seconds: Vec<f64> = kit.zones.iter().map(|z| z.route.path.seconds()).collect();
+        assert_eq!(seconds, [30.0, 30.0, 60.0, 60.0, 60.0, 60.0, 60.0]);
+        assert!(kit.zones.iter().all(|z| z.place.is_some() && z.scene.invincible));
+        // Everybody on the ground is made within reach of the camera: further
+        // away there is no ground. The aeroplane starts in the air.
+        for z in &kit.zones {
+            for a in z.actors().iter().filter(|a| a.pos[2] < 100.0) {
+                let eye = z.route.path.pose(a.t).pos;
+                let off = (eye[0] - f64::from(a.pos[0])).hypot(eye[1] - f64::from(a.pos[1]));
+                assert!(off <= 250.0, "{} at {}: {off}", z.name, a.t);
+            }
+        }
+
         let riot = Track::load(&routes.join("meridian-riot.json")).unwrap();
         assert_eq!(riot.name, "meridian-riot");
         assert_eq!(riot.zones.len(), 1);
         let z = &riot.zones[0];
         assert_eq!(z.name, "riot-shootout");
-        assert!(z.scene.invincible && z.scene.no_wanted && z.scene.traffic == Traffic::Factor(1.0));
+        assert!(z.scene.invincible && z.scene.no_wanted && z.scene.traffic == NATURAL);
         assert!(z.scene.riot && z.scene.gang_war && z.scene.enemies.len() == 8);
         let why = riot.check_supported().unwrap_err();
         assert!(

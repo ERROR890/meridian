@@ -258,10 +258,35 @@ Keeps every key of a single-route flight and adds `track` and `zones`:
 |---|---|---|
 | `invincible` | `bool` (default `false`) | Supported: keeps the player invincible during the zone and turns it off on give-back |
 | `no_wanted` | `bool` (default `false`) | Supported: clears wanted level, sets max wanted level to 0, disables wanted gain, and makes police ignore the player; restores all on give-back |
-| `traffic` | `"natural"` (default) or number `0.0..=1.0` | Supported: sets vehicle and pedestrian density multipliers each frame; returns to natural on give-back |
+| `traffic` | `"natural"` (default), a number `0.0..=3.0`, or `{"vehicles": f64, "people": f64}` with two of them | Supported: sets vehicle and pedestrian density multipliers each frame; returns to natural on give-back. 1 is what the title does by itself. How much more it makes of a number above 1 is its own affair |
+| `weather_changes` | list of `{"t": f64, "weather": "<name or 0x...>"}` (default `[]`) | Supported: at route second `t` the weather is this one, at once. At most 32, `t` above 0, below the length of the route and rising. `camera.log` gets a line `Q <route s> <asked> <meant>` for each one. The zone fails if one is missing in the log or if the title has no such weather. Between two changes the sky check holds the weather of that time |
+| `actors` | list of people and vehicles, see below (default `[]`) | Supported: they are made for the zone and taken away with it |
 | `probe_ground` | `bool` (default `false`) | Supported, for scouting only: 10 times a second on the route, `camera.log` gets a line `G <route s> <x> <y> <ground> <water>` with the heights below the camera, `-` for none. A zone that fails the camera check still makes the run `failed`, but does not stop the track. Not for measured flights |
 | `map_ground` | `bool` (default `false`) | Supported, for scouting only: all of `probe_ground`, and a line `K <i> <j> <ground> <water> <road>` once for each 3 m cell within 250 m of the camera (x is 3 i, y is 3 j, road is 1, 0 or `-`) |
-| `explosions` | list of `{"t": f64, "east_m": f64, "north_m": f64, "up_m": f64, "kind": u32}` (default `[]`; `up_m` and `kind` default to 0) | Supported, not flown in the game yet: at route second `t` an explosion of `kind` (0 to 255, an entry of the title's table of explosions) is set off `east_m` and `north_m` metres from the zone's `place` and `up_m` above it, with full damage and without a shake of the camera. At most 256, each within 1000 m, in the order of their times, `t` from 0 to the length of the route. The zone needs a `place` and `invincible: true`; else the track is refused before the game starts (exit code 2). `camera.log` gets a line `X <route s> <x> <y> <z> <kind>` for each one. The zone fails if one is missing in the log, or if the game does not have the command |
+| `explosions` | list of `{"t": f64, "east_m": f64, "north_m": f64, "up_m": f64, "kind": u32}` (default `[]`; `up_m` and `kind` default to 0) | Supported: at route second `t` an explosion of `kind` (0 to 255, an entry of the title's table of explosions) is set off `east_m` and `north_m` metres from the zone's `place` and `up_m` above it, with full damage and without a shake of the camera. At most 256, each within 1000 m, in the order of their times, `t` from 0 to the length of the route. The zone needs a `place` and `invincible: true`; else the track is refused before the game starts (exit code 2). `camera.log` gets a line `X <route s> <x> <y> <z> <kind>` for each one. The zone fails if one is missing in the log, or if the game does not have the command |
 | `riot` | `bool` (default `false`) | Unsupported in build 1.0.2.1 (no riot native exists in NativeDB); tracks requesting `true` are refused before the game starts (exit code 2) |
 | `gang_war` | `bool` (default `false`) | Unsupported in build 1.0.2.1 (gang/police relationship group hashes and read-back are not documented); tracks requesting `true` are refused before the game starts (exit code 2) |
 | `enemies` | list of `{"t": f64, "model": "0x...", "east_m": f64, "north_m": f64}` (default `[]`) | Unsupported in build 1.0.2.1 (ped spawning/arming require async GC-pinned tasks inside an active script fiber, and combat task parameters are unverified); tracks with non-empty `enemies` are refused before the game starts (exit code 2) |
+
+#### `actors`
+
+Each entry is one person or one vehicle:
+
+| Key | JSON value | What it is |
+|---|---|---|
+| `t` | `f64` | the route second from which it acts, from 0 to the length of the route, in the order of the list. It is made up to 2 s earlier; those of `t` 0 are made while the zone loads |
+| `does` | text | `stand`, `wander`, `dance`, `gang_a`, `gang_b`, `park`, `drive` or `crash` |
+| `model` | hex text | the title's 64-bit hash of a person's or a vehicle's model |
+| `east_m`, `north_m`, `up_m` | `f64` | its place, from the zone's `place`; at most 2000 m away. `up_m` is 0 without it. The title's own ground within 5 m of that height is used if there is any |
+| `heading_deg` | `f64` | where it looks, counter-clockwise from north; 0 without it |
+| `driver` | hex text | `drive` only, and needed there: the model of the driver |
+| `speed_mps` | `f64` | `drive` only, and needed there: 0 to 60 |
+| `to`, `for_s` | `{"east_m", "north_m", "up_m"}`, `f64` | `crash` only, and needed there: where it ends, and after how long, 0.5 to 60 s and before the end of the route |
+
+- `dance` puts a person to the nearest activity spot of the title within 15 m of its place. What people do there is the title's own choice: in a night club they dance, sit or drink. Without a free spot they stand.
+- `gang_a` and `gang_b` hate each other and nobody else. They have rifles, fight whoever of the other gang is within reach, and can die.
+- `crash` moves a vehicle with nobody in it so that it is at `to` after `for_s`, and blows it up there. One that starts more than 10 m above its end comes down through the air; any other keeps to the ground. The wreck stays until the end of the zone.
+- At most 128, and the zone needs a `place`. `gang_a`, `gang_b` and `crash` also need `invincible: true`. Else the track is refused before the game starts (exit code 2).
+- The title has solid ground only around the camera. Somebody more than about 250 m away when made may fall.
+- `camera.log` gets a line `A <actor> <what> <route s> <x> <y> <z>`: the number in the list from 0, and 0 made, 1 begins to act, 2 armed, 3 seen at an activity spot, 4 blown up, 5 taken away by the title.
+- The zone fails if somebody was never made, or if a crash did not come. One that came more than 1 s late is named in the `notes`, as an explosion is. The `notes` say how many were there, armed, at a spot and in place, because the title decides what becomes of them.

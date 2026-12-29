@@ -12,16 +12,17 @@ use std::sync::atomic::{AtomicBool, AtomicU32};
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
+use super::actors::Cast;
 use super::calls::{
     NoWantedCmds, ProbeCmds, SceneNatives, Title, TrafficCmds, put_cells, weather_meant,
 };
 use super::ring::RECORDS;
 use super::{fail, now, shared};
 use crate::flight::{Flight, Phase, Plan, Timing};
-use crate::log::{Frame, MAP_CELL_M, MapCell, Probe, Record, Sky, Write};
+use crate::log::{Frame, MAP_CELL_M, MapCell, Probe, Record, Sky, WeatherSet, Write};
 use crate::ready::{Gate, Look, Waiting};
 use crate::route::{ClockChangeParam, Path, Pose};
-use crate::shared::{ExplosionParam, fault};
+use crate::shared::{ActorParam, ExplosionParam, WeatherChangeParam, fault};
 use crate::steer::{self, Free};
 use crate::title;
 
@@ -85,10 +86,13 @@ pub struct ZoneRequest {
     pub settle_s: f64,
     pub invincible: bool,
     pub no_wanted: bool,
-    pub traffic: Option<f32>,
+    /// Vehicles and people, against the title's own number of them.
+    pub traffic: Option<[f32; 2]>,
     pub probe_ground: bool,
     pub map_ground: bool,
     pub explosions: Vec<ExplosionParam>,
+    pub weather_changes: Vec<WeatherChangeParam>,
+    pub actors: Vec<ActorParam>,
 }
 
 /// Active scene controls for a zone, with what was saved to give back.
@@ -98,7 +102,7 @@ struct SceneHold {
     no_wanted: Option<NoWantedCmds>,
     saved_max_wanted: Option<u32>,
     no_wanted_applied: bool,
-    traffic: Option<(TrafficCmds, f32)>,
+    traffic: Option<(TrafficCmds, [f32; 2])>,
     traffic_applied: bool,
     slow_checked: Option<i64>,
     probe: Option<ProbeCmds>,
@@ -108,6 +112,7 @@ struct SceneHold {
     explosions: Option<(usize, Vec<ExplosionParam>)>,
     /// How many of them are set off.
     exploded: usize,
+    cast: Option<Cast>,
     route_s: f64,
 }
 
@@ -139,6 +144,9 @@ pub struct Hold {
     /// Clock changes scheduled during `Phase::Route`.
     pub clock_changes: Vec<ClockChangeParam>,
     pub next_change: usize,
+    /// The weathers that come on the route, by the title's own hashes.
+    pub weather_changes: Vec<WeatherSet>,
+    pub next_weather: usize,
     pub route_start: Option<i64>,
 }
 
@@ -152,6 +160,8 @@ impl Hold {
             checked: None,
             clock_changes,
             next_change: 0,
+            weather_changes: vec![],
+            next_weather: 0,
             route_start: None,
         }
     }
@@ -288,7 +298,7 @@ impl Flyer {
                 return;
             }
             self.show(read, pos, rot);
-            apply_clock_changes(self.title, self.ticks_per_s, &mut self.hold, read, self.over);
+            apply_sky_changes(self.title, self.ticks_per_s, &mut self.hold, read, self.over);
             sky_tick(self.title, self.ticks_per_s, &mut self.hold, read, self.over);
             let write = if self.over { None } else { self.put() };
             RECORDS.push(Record::Frame(Frame {
@@ -482,7 +492,7 @@ impl Flyer {
 
         // SAFETY: as `script_ended`.
         unsafe {
-            apply_clock_changes(title, ticks_per_s, &mut zone.hold, read, zone.over);
+            apply_sky_changes(title, ticks_per_s, &mut zone.hold, read, zone.over);
             sky_tick(title, ticks_per_s, &mut zone.hold, read, zone.over);
             if !zone.over {
                 scene_tick(title, ticks_per_s, &mut zone.scene, read);
@@ -503,6 +513,9 @@ impl Flyer {
                     unsafe {
                         probe_tick(title, ticks_per_s, &mut zone.scene, w, read);
                         explosion_tick(title, &mut zone.scene, w);
+                        if let Some(cast) = &mut zone.scene.cast {
+                            cast.tick(title, ticks_per_s, w, read, zone.scene.route_s);
+                        }
                     }
                 }
             }
@@ -595,6 +608,16 @@ unsafe fn start_zone(
             asked
         }
     };
+    let mut weather_changes = vec![];
+    for c in &req.weather_changes {
+        match weather_meant(c.weather, &track.pairs, &track.weathers) {
+            Some(meant) => weather_changes.push(WeatherSet { t: c.t, asked: c.weather, meant }),
+            None => {
+                faults |= fault::NO_SUCH_WEATHER;
+                over = true;
+            }
+        }
+    }
     let no_wanted = if !over && req.no_wanted {
         // SAFETY: `base` is the checked PE image.
         match unsafe { track.natives.no_wanted(base) } {
@@ -643,6 +666,21 @@ unsafe fn start_zone(
     } else {
         None
     };
+    let cast = if !over && !req.actors.is_empty() {
+        // SAFETY: `base` is the checked PE image; we are on a title thread,
+        // after its scripts.
+        let made = unsafe {
+            let cmds = track.natives.actors(base).ok_or(fault::NO_SUCH_COMMAND);
+            cmds.and_then(|cmds| Cast::new(Title { base }, cmds, &req.actors))
+        };
+        if let Err(bits) = made {
+            faults |= bits;
+            over = true;
+        }
+        made.ok()
+    } else {
+        None
+    };
     if faults != 0 {
         ZONE_FAULTS.store(faults, Release);
         if let Some(s) = shared() {
@@ -667,7 +705,10 @@ unsafe fn start_zone(
     track.zone = Some(ActiveZone {
         index: req.index,
         flight: Flight::new(plan, ticks_per_s),
-        hold: Hold::new(req.hour, req.minute, weather, req.clock_changes),
+        hold: Hold {
+            weather_changes,
+            ..Hold::new(req.hour, req.minute, weather, req.clock_changes)
+        },
         scene: SceneHold {
             invincible: req.invincible,
             invincible_applied: false,
@@ -682,6 +723,7 @@ unsafe fn start_zone(
             map: req.map_ground.then(GroundMap::new),
             explosions,
             exploded: 0,
+            cast,
             route_s,
         },
         fov,
@@ -699,9 +741,9 @@ unsafe fn start_zone(
 /// 4 Hz, matching ScriptHookVI and QFV).
 unsafe fn scene_tick(title: Title, ticks_per_s: i64, scene: &mut SceneHold, read: i64) {
     // Per-frame density multipliers must run every engine frame.
-    if let Some((tr, factor)) = scene.traffic {
+    if let Some((tr, factors)) = scene.traffic {
         // SAFETY: as `script_ended`.
-        unsafe { title.set_traffic_density(tr, factor) };
+        unsafe { title.set_traffic_density(tr, factors) };
         scene.traffic_applied = true;
     }
     if !scene.invincible && scene.no_wanted.is_none() {
@@ -813,8 +855,8 @@ fn zone_fail(zone: &mut ActiveZone, bits: u32) {
     }
 }
 
-/// Applies any due clock change once `Phase::Route` has begun.
-unsafe fn apply_clock_changes(
+/// Applies any due change of clock or weather once `Phase::Route` has begun.
+unsafe fn apply_sky_changes(
     title: Title,
     ticks_per_s: i64,
     hold: &mut Hold,
@@ -839,6 +881,13 @@ unsafe fn apply_clock_changes(
     if changed {
         // SAFETY: as `script_ended`.
         unsafe { title.set_clock(hold.hour, hold.minute) };
+    }
+    while let Some(c) = hold.weather_changes.get(hold.next_weather).filter(|c| c.t <= route_t) {
+        hold.weather = c.meant;
+        hold.next_weather += 1;
+        RECORDS.push(Record::WeatherSet(WeatherSet { t: route_t, ..*c }));
+        // SAFETY: as `script_ended`.
+        unsafe { title.set_weather(hold.weather) };
     }
 }
 
@@ -1069,9 +1118,12 @@ unsafe fn give_back_zone(title: Title, zone: &mut ActiveZone, at: i64) {
         }
         if zone.scene.traffic_applied {
             if let Some((tr, _)) = zone.scene.traffic {
-                title.set_traffic_density(tr, 1.0);
+                title.set_traffic_density(tr, [1.0; 2]);
             }
             zone.scene.traffic_applied = false;
+        }
+        if let Some(mut cast) = zone.scene.cast.take() {
+            cast.give_back(title);
         }
         if let Some(camera) = zone.camera.take() {
             title.show_script_cameras(false);
@@ -1164,6 +1216,8 @@ mod tests {
             probe_ground: false,
             map_ground: false,
             explosions: vec![],
+            weather_changes: vec![],
+            actors: vec![],
         }
     }
 

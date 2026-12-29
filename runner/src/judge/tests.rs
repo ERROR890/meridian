@@ -32,6 +32,8 @@ fn asked() -> Asked {
         clock_changes: vec![],
         place: None,
         explosions: vec![],
+        weather_changes: vec![],
+        actors: vec![],
     }
 }
 
@@ -413,6 +415,84 @@ fn every_explosion_of_the_scene_has_to_be_in_the_log() {
     // A flight without a scene has none.
     let v = judge(&Log { explosions: vec![blast(2.0, 500.0)], ..good.clone() }, &asked());
     fails(&v, "1 explosions were set off, the scene has 0");
+}
+
+#[test]
+fn every_change_of_the_weather_is_made_in_time() {
+    use crate::log::WeatherSet;
+    use crate::track::WeatherChange;
+    let good = GOOD.log();
+    let change = |t| WeatherChange { t, weather: "RAIN".into(), weather_hash: 77 };
+    let set = |t, asked| WeatherSet { t, asked, meant: 78 };
+    let scene = Asked { weather_changes: vec![change(3.0), change(8.0)], ..asked() };
+    let with = |sets: &[WeatherSet]| {
+        judge(&Log { weather_changes: sets.to_vec(), ..good.clone() }, &scene)
+    };
+    let v = with(&[set(3.01, 77), set(8.0, 77)]);
+    assert!(v.passed(), "{:?}", v.failed);
+    // The log of the stand-in shows the first weather until the end.
+    assert!(v.notes.iter().any(|n| n.contains("weather not held")), "{:?}", v.notes);
+    fails(&with(&[set(3.01, 77)]), "the weather was changed 1 times, the scene has 2");
+    fails(&with(&[set(3.01, 77), set(8.0, 76)]), "change 2 of the weather");
+    fails(&with(&[set(2.99, 77), set(8.0, 77)]), "change 1 of the weather");
+}
+
+#[test]
+fn everybody_in_the_scene_was_there_and_the_crash_came_in_time() {
+    use crate::log::{ActorEvent, event};
+    use crate::shared::{ActorParam, does};
+    let good = GOOD.log();
+    let person = ActorParam {
+        t: 2.0,
+        for_s: 0.0,
+        model: 7,
+        driver: 0,
+        pos: [500.0, 1.0, 2.0],
+        heading_rad: 0.0,
+        to: [0.0; 3],
+        speed: 0.0,
+        does: does::GANG_A,
+        unused: 0,
+    };
+    let plane =
+        ActorParam { t: 4.0, for_s: 3.0, to: [600.0, 0.0, 5.0], does: does::CRASH, ..person };
+    let scene = Asked { actors: vec![person, plane], ..asked() };
+    let at = |actor, what, t, pos| ActorEvent { actor, what, t, pos };
+    let all = [
+        at(0, event::MADE, 0.0, person.pos),
+        at(0, event::ARMED, 0.0, person.pos),
+        at(0, event::ACTS, 2.0, person.pos),
+        at(1, event::MADE, 4.0, plane.pos),
+        at(1, event::ACTS, 4.0, plane.pos),
+        at(1, event::EXPLODED, 7.0, [603.0, 0.0, 5.0]),
+    ];
+    let with =
+        |events: &[ActorEvent]| judge(&Log { actors: events.to_vec(), ..good.clone() }, &scene);
+    let v = with(&all);
+    assert!(v.passed(), "{:?}", v.failed);
+    let line = "people and vehicles: 2 of 2 were there, 1 of 1 armed, 1 of 1 crashes in place";
+    assert!(v.notes.iter().any(|n| n == line), "{:?}", v.notes);
+
+    fails(&with(&all[3..]), "actor 1 was never there");
+    fails(&with(&all[..5]), "the crash of actor 2 never came");
+    let mut late = all;
+    late[5].t = 8.5;
+    let v = with(&late);
+    let note = "an actor came 1.50 s after its time";
+    assert!(v.passed() && v.notes.iter().any(|n| n == note), "{:?} {:?}", v.failed, v.notes);
+    late[5].t = 6.9;
+    fails(&with(&late), "the crash of actor 2 came before its time");
+    let mut far = all;
+    far[5].pos[0] = 650.0;
+    let v = with(&far);
+    assert!(v.passed(), "{:?}", v.failed);
+    assert!(v.notes.iter().any(|n| n.contains("50.0 m from its place")), "{:?}", v.notes);
+    late = all;
+    late[2].t = 3.5;
+    let v = with(&late);
+    assert!(v.passed() && v.notes.iter().any(|n| n.contains("1.50 s after")), "{:?}", v.notes);
+    // Nobody belongs into a scene without anybody.
+    fails(&judge(&Log { actors: all.to_vec(), ..good }, &asked()), "an actor that is not of");
 }
 
 /// No flight counts if its log does not show the end of loading.

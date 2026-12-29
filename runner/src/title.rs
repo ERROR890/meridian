@@ -192,9 +192,137 @@ pub const PROBE_CMDS: [ScannedCommand; 4] = [REQUEST_COLLISION, GROUND_Z, WATER_
 /// that VIper leaves 0, the damage, heard, unseen, and the shake of the camera.
 pub const ADD_EXPLOSION: ScannedCommand = scanned("ADD_EXPLOSION", 0xC5985661AC45DA60, 8);
 
+/// Commands for the people and vehicles of a zone (`dll::actors`), by their
+/// NativeDB names. An entity takes two cells, and so does a place.
+pub mod acting {
+    use super::{ScannedCommand, scanned};
+
+    /// On or off: the person does not run from what happens around it.
+    pub const CALM: ScannedCommand =
+        scanned("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 0x9268240B607556B2, 3);
+    pub const SET_GROUP: ScannedCommand =
+        scanned("SET_PED_RELATIONSHIP_GROUP_HASH", 0x7D62226D37F58B53, 3);
+    /// 5 is hate, 3 is neutral; then the group, and the one that it hates.
+    pub const SET_RELATION: ScannedCommand =
+        scanned("SET_RELATIONSHIP_BETWEEN_GROUPS", 0xC8A5C85240DA1476, 3);
+    /// Percent.
+    pub const ACCURACY: ScannedCommand = scanned("SET_PED_ACCURACY", 0xE2B62149851047A3, 3);
+    /// Heading and a flag, as for the title's own people: any way.
+    pub const WANDER: ScannedCommand = scanned("TASK_WANDER_STANDARD", 0xD8B095E444631F88, 4);
+    /// Around a place, so far, and five cells that VIper leaves -1 and 0.
+    pub const FIGHT: ScannedCommand = scanned("TASK_COMBAT_HATED_TARGETS", 0x5D642A687E7D4A9E, 10);
+    /// A place, how far from it at most, how long, and four flags.
+    pub const USE_SPOT: ScannedCommand =
+        scanned("TASK_USE_NEAREST_SCENARIO_TO_COORD_WARP", 0xC094893CA71D1F0D, 10);
+    pub const AT_SPOT: ScannedCommand = scanned("IS_PED_USING_ANY_SCENARIO", 0x7F07AEBCA854B5CF, 3);
+    /// The driver, the vehicle, m/s, the style, and a flag.
+    pub const DRIVE: ScannedCommand = scanned("TASK_VEHICLE_DRIVE_WANDER", 0x62CC82FFB7FEBD6A, 7);
+    pub const ENGINE_ON: ScannedCommand = scanned("SET_VEHICLE_ENGINE_ON", 0x3465D18749B305EB, 5);
+    pub const SET_VELOCITY: ScannedCommand = scanned("SET_ENTITY_VELOCITY", 0x91692E90E3664484, 4);
+    /// Three flags and a number that the title does not use for a vehicle.
+    pub const SET_PLACE: ScannedCommand =
+        scanned("SET_ENTITY_COORDS_NO_OFFSET", 0x53E25C7ADC65CCAE, 8);
+    /// Pitch, roll and yaw in radians, the order 2, and a flag.
+    pub const SET_ROTATION: ScannedCommand = scanned("SET_ENTITY_ROTATION", 0x0121BBE16337CEB2, 6);
+    /// Heard, unseen, and who has done it.
+    pub const EXPLODE: ScannedCommand = scanned("EXPLODE_VEHICLE", 0x13A896288A231261, 6);
+
+    pub const ALL: [ScannedCommand; 14] = [
+        CALM,
+        SET_GROUP,
+        SET_RELATION,
+        ACCURACY,
+        WANDER,
+        FIGHT,
+        USE_SPOT,
+        AT_SPOT,
+        DRIVE,
+        ENGINE_ON,
+        SET_VELOCITY,
+        SET_PLACE,
+        SET_ROTATION,
+        EXPLODE,
+    ];
+}
+
+/// Functions of the title that are no commands: they make the people and
+/// vehicles of a zone. The offsets are facts from VIper (see SOURCES.md), and
+/// only good for the one image that the starter knows by its hash.
+pub mod making {
+    pub const FIND_MODEL: usize = 0xbf810;
+    pub const MODEL_LOADED: usize = 0x4f16110;
+    pub const MODEL_REQUEST: usize = 0x7a0f90;
+    pub const MODEL_RELEASE: usize = 0x52d56f0;
+
+    pub const PERSON_PARAMS: usize = 0x9ac2e0;
+    pub const PERSON_NEW: usize = 0x3b6a750;
+    pub const PERSON_DONE: usize = 0x128ac60;
+    pub const REF_RELEASE: usize = 0x50cb0e0;
+    pub const OUTFIT_PICK: usize = 0x75f0e0;
+    pub const OUTFIT_LOADED: usize = 0x32ac60;
+
+    pub const VEHICLE_PARAMS: usize = 0x5285ab0;
+    pub const VEHICLE_NEW: usize = 0x2363cb0;
+    pub const REGISTER: usize = 0xa7e7e0;
+    pub const WORLD_ADD: usize = 0x509c0b0;
+    pub const WAKE: usize = 0x15a7a10;
+    pub const SEAT: usize = 0x4c03280;
+
+    pub const PERSON_DELETE: usize = 0x124d700;
+    pub const VEHICLE_DELETE: usize = 0x9ea7e0;
+    pub const TO_HANDLE: usize = 0x2a6520;
+    pub const FROM_HANDLE: usize = 0x350170;
+
+    pub const INVENTORY: usize = 0x50ab0d0;
+    pub const ADD_WEAPON: usize = 0x2ee4c60;
+    pub const FIND_ITEM: usize = 0x1aeeb20;
+    pub const WEAPONS_ON: usize = 0x4aa44c0;
+    pub const EQUIP: usize = 0x4aa3160;
+
+    pub const ALL: [usize; 25] = [
+        FIND_MODEL,
+        MODEL_LOADED,
+        MODEL_REQUEST,
+        MODEL_RELEASE,
+        PERSON_PARAMS,
+        PERSON_NEW,
+        PERSON_DONE,
+        REF_RELEASE,
+        OUTFIT_PICK,
+        OUTFIT_LOADED,
+        VEHICLE_PARAMS,
+        VEHICLE_NEW,
+        REGISTER,
+        WORLD_ADD,
+        WAKE,
+        SEAT,
+        PERSON_DELETE,
+        VEHICLE_DELETE,
+        TO_HANDLE,
+        FROM_HANDLE,
+        INVENTORY,
+        ADD_WEAPON,
+        FIND_ITEM,
+        WEAPONS_ON,
+        EQUIP,
+    ];
+
+    // Words of the title that go with them.
+    /// 12 bytes that every request for a model is handed.
+    pub const REQUEST_DEFAULTS: usize = 0xaaeb6ec;
+    pub const VEHICLE_COUNTER: usize = 0xa21b750;
+    /// Points to what new vehicles are registered with.
+    pub const WORLD: usize = 0x99aad30;
+    pub const DEFAULT_LOCATION: usize = 0xab45df0;
+    pub const PHYSICS: usize = 0xab440c8;
+
+    pub const DATA: [usize; 5] =
+        [REQUEST_DEFAULTS, VEHICLE_COUNTER, WORLD, DEFAULT_LOCATION, PHYSICS];
+}
+
 /// Names of weathers of an earlier title, as QFV lists them. Whether this title
 /// has them is only known in the running game; the DLL logs its whole table.
-pub const WEATHER_NAMES: [&str; 15] = [
+pub const WEATHER_NAMES: [&str; 24] = [
     "CLEAR",
     "EXTRASUNNY",
     "CLOUDS",
@@ -210,6 +338,16 @@ pub const WEATHER_NAMES: [&str; 15] = [
     "NEUTRAL",
     "XMAS",
     "HALLOWEEN",
+    // These nine and five of those above stand in the title's own table.
+    "DRIZZLE",
+    "FOG",
+    "HAIL",
+    "HIGHPRESSURE",
+    "HURRICANE",
+    "MISTY",
+    "SHOWER",
+    "SUNNY",
+    "THUNDERSTORM",
 ];
 
 /// The name behind a weather's hash if it is one of [`WEATHER_NAMES`], and
@@ -255,6 +393,17 @@ mod tests {
         assert!(ENTRIES.iter().all(|e| e % 8 == 0));
         for (count, at) in [WEATHERS, WEATHER_PAIRS] {
             assert!(count % 4 == 0 && at % 8 == 0 && at + 8 < MIN_IMAGE_SIZE);
+        }
+    }
+
+    #[test]
+    fn what_makes_people_and_vehicles_is_inside_the_image_and_used_once() {
+        let all: Vec<usize> = making::ALL.iter().chain(&making::DATA).copied().collect();
+        for (i, rva) in all.iter().enumerate() {
+            assert!(rva + 16 < MIN_IMAGE_SIZE && !all[..i].contains(rva));
+        }
+        for (i, c) in acting::ALL.iter().enumerate() {
+            assert!(acting::ALL[..i].iter().all(|o| o.number != c.number));
         }
     }
 

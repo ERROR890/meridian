@@ -7,7 +7,7 @@ One flight (`fly --route <file.json>` or `fly --track <file.json>`):
 1. All files, the right to capture, and whether another game or build runs are checked before the game starts. Tracks that ask for unsupported scene controls (`riot`, `gang_war`, `enemies`) are refused here.
 2. The build is started. If its program starts the game as a second process, the runner finds that process by the title that it has loaded, and works with it. From 25 s on, Enter is pressed every 12 s until the game world runs, only while the game's own window is in front. **Nobody should use the PC during this time.**
 3. `runner_camera.dll` is loaded into the game. It waits until loading is over, holds time of day and weather, and puts the camera at the start of the route.
-4. For each zone of a track: any supported scene controls (`invincible`, `no_wanted`, `traffic`, `explosions`) are applied, the player is teleported to the zone's `place` if given, the camera moves to the start, waits for steady frames and `settle_s`, measures the camera lag, flies the route (applying any `clock_changes`), and gives everything back before the next zone.
+4. For each zone of a track: any supported scene controls (`invincible`, `no_wanted`, `traffic`, `weather_changes`, `explosions`, `actors`) are applied, the player is teleported to the zone's `place` if given, the camera moves to the start, waits for steady frames and `settle_s`, measures the camera lag, flies the route (applying any `clock_changes`), and gives everything back before the next zone.
 5. PresentMon captures only this game's process; for a track, `result.json` reports each zone and pools all route frames together at the top level.
 6. Camera, time of day, weather and scene controls are given back, the game is closed the normal way, and the camera log is judged.
 
@@ -28,7 +28,7 @@ Meridian moved the zones of `meridian-city` to real streets and renamed them:
 
 The camera is about 5 m above the street. The map behind the paths has no trees, lamps or signs.
 
-`routes\meridian-heavy.json` (3 zones) is the heavy track. **It has not been flown in the game yet**: its two new paths were made from numbers (`tools\heavy_routes.py`), and its explosions were tried only against the stand-in game of the tests.
+`routes\meridian-heavy.json` (3 zones) is the heavy track. **It has not been flown in the game yet**: its two new paths were made from numbers (`tools\heavy_routes.py`).
 
 | Zone | What it shows | Speed | Light and weather |
 |---|---|---|---|
@@ -37,6 +37,20 @@ The camera is about 5 m above the street. The map behind the paths has no trees,
 | `river-motorway` | the fast zone of `meridian-city`, unchanged | up to 45 m/s | noon, night from the middle on; clear |
 
 The player cannot die and is not wanted in the first two zones. If the game does not have the explosion command, `blast-plaza` fails and says so; nothing is measured as if it had worked.
+
+`routes\meridian-kit.json` (7 zones, 360 s) is the benchmark kit: every zone puts another load on the game. `tools\kit_routes.py` writes it.
+
+| Zone | Seconds | What it shows | Light and weather |
+|---|---|---|---|
+| `kit-flight` | 30 | a flight between and over the towers of Downtown, 30 m/s | noon, clear |
+| `kit-weather` | 30 | a flight along Ocean Beach with three times the cars | a whole day in 30 s; clouds, rain, thunderstorm, fog, clear |
+| `kit-club` | 60 | a walk from the street into a night club full of people | night, clear |
+| `kit-highway` | 60 | a drive along the motorway with car crashes and two shootouts of gangs | afternoon, clear |
+| `kit-plane-crash` | 60 | a walk around a plaza with a crowd and dense traffic; an aeroplane comes down on it | noon, clear |
+| `kit-vice-walk` | 60 | a walk through a crowd on Washington Beach that lifts off into a flight | evening, night from the middle on; clear |
+| `kit-finale` | 60 | a gang war in the middle of the city with 41 explosions, a full crowd and full traffic | night, thunderstorm |
+
+The people and vehicles that a zone puts in are the same in every flight, at the same places and times. What they do then is up to the game, and so is everybody that the density brings: two flights are alike, but not equal frame by frame. The result says how many were there.
 
 ## Record a route
 

@@ -32,7 +32,7 @@ In the tables below, `title.rs`, `after_scripts.rs` and so on after "QFV" are QF
 | `HOUR`, `MINUTE` | `0xab5cdd0`, `0xab5cdd4`, the low byte of each | QFV `title.rs` lines 26, 27 and its `clock` |
 | `SCRIPTS_RUN` | `0xab7f998`, 1 while the title runs scripts | QFV `title.rs` line 29 |
 | `WEATHERS`, `WEATHER_SIZE`, `WEATHER_PAIRS`, `MAX_WEATHERS` | count `0xab45e80`, pointer `0xab45eb8`, `0x38` bytes each; count `0xab45ed4`, pointer `0xab45ed8`, 8 bytes each; 1024 | QFV `title.rs` lines 30 to 34 and 255 to 292 |
-| `WEATHER_NAMES` | 15 names of an earlier title | QFV `title.rs` lines 136 to 152 |
+| `WEATHER_NAMES` | 15 names of an earlier title, and nine more whose hashes stand in this title's own table | QFV `title.rs` lines 136 to 152; the nine: hashed and compared with the table that `camera.log` of a real flight has, 2026-12-29 |
 | `ENGINE_MS`, `ENGINE_FRAME` | `0xabbef40`, and 4 bytes behind it | QFV `bench.rs` lines 16 to 20, 192 to 200, 260 to 268 |
 | `NEW_CAMERA`, `LOCK`, `LOCK_TAKE`, `LOCK_GIVE` | `0x5a733a0`, `0xaad44e0`, `0x4b40`, `0x4d9dab0` | QFV `title.rs` lines 92 to 95 |
 | `NUMBER_WITHIN`, `hash` | `0x180`; `hash("a")` is `0xca2e9442` | QFV `title.rs` lines 132 and 155 to 165 |
@@ -73,7 +73,7 @@ The probe called the first eleven in real flights on both builds. The first fift
 
 ### Scanned on demand by 64-bit hash (`src\scan.rs`, `src\title.rs`)
 
-Only scanned when a track zone asks for `no_wanted`, a numeric `traffic` factor, `probe_ground`, `map_ground` or `explosions`. The scanner (`src\scan.rs`) follows ScriptHookVI's `src/scan.h` (`ShviScanNatives`, MIT) and accepts a command only if its 64-bit NativeDB hash matches a single unique handler in the title's executable sections.
+Only scanned when a track zone asks for `no_wanted`, a numeric `traffic` factor, `probe_ground`, `map_ground`, `explosions` or `actors`. The scanner (`src\scan.rs`) follows ScriptHookVI's `src/scan.h` (`ShviScanNatives`, MIT) and accepts a command only if its 64-bit NativeDB hash matches a single unique handler in the title's executable sections.
 
 | Ours | Number | Cells | NativeDB line and name | ScriptHookVI usage |
 |---|---|---|---|---|
@@ -102,6 +102,71 @@ The last four were checked at the source on 2026-12-26. They serve only scouting
 | `ADD_EXPLOSION` | `0xC5985661AC45DA60` | 8 | `crates/viper-layout/src/game.rs` line 2517: the name, the number and what the cells are. `crates/viper/src/world.rs` lines 219 to 234: the call, and that a kind is 0 to 255 |
 
 Its cells are the place (2), the kind (an entry of the title's table of explosions), one cell that VIper does not name and leaves 0, the damage as a factor, heard, unseen, and the shake of the camera. We hand it the damage 1.0, heard, seen and no shake: a shake would move the picture away from the route. Only VIper's number is used, through our scanner; VIper's own offset for it (`0x03C048A0`) is not, and nothing of VIper's code is in the runner. VIper shows the first 16 bytes there, and they have the form that the scanner looks for. This is not the `EXPLODE` of the next table: that one has another number and 7 cells, and no source at hand says what they are.
+
+`actors` has 14 more commands, found by the same scan. The names are NativeDB's; where VIper has the command too, its line is given:
+
+| Ours | Number | Cells | Name | VIper `game.rs` |
+|---|---|---|---|---|
+| `CALM` | `0x9268240B607556B2` | 3 | `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS` | none |
+| `SET_GROUP` | `0x7D62226D37F58B53` | 3 | `SET_PED_RELATIONSHIP_GROUP_HASH` | line 2777 |
+| `SET_RELATION` | `0xC8A5C85240DA1476` | 3 | `SET_RELATIONSHIP_BETWEEN_GROUPS` | line 2783 |
+| `ACCURACY` | `0xE2B62149851047A3` | 3 | `SET_PED_ACCURACY` | line 2330 |
+| `WANDER` | `0xD8B095E444631F88` | 4 | `TASK_WANDER_STANDARD` | none |
+| `FIGHT` | `0x5D642A687E7D4A9E` | 10 | `TASK_COMBAT_HATED_TARGETS` | line 2827 |
+| `USE_SPOT` | `0xC094893CA71D1F0D` | 10 | `TASK_USE_NEAREST_SCENARIO_TO_COORD_WARP` | none |
+| `AT_SPOT` | `0x7F07AEBCA854B5CF` | 3 | `IS_PED_USING_ANY_SCENARIO` | none |
+| `DRIVE` | `0x62CC82FFB7FEBD6A` | 7 | `TASK_VEHICLE_DRIVE_WANDER` | line 2839 |
+| `ENGINE_ON` | `0x3465D18749B305EB` | 5 | `SET_VEHICLE_ENGINE_ON` | line 2345 |
+| `SET_VELOCITY` | `0x91692E90E3664484` | 4 | `SET_ENTITY_VELOCITY` | none |
+| `SET_PLACE` | `0x53E25C7ADC65CCAE` | 8 | `SET_ENTITY_COORDS_NO_OFFSET` | none |
+| `SET_ROTATION` | `0x0121BBE16337CEB2` | 6 | `SET_ENTITY_ROTATION` | none |
+| `EXPLODE` | `0x13A896288A231261` | 6 | `EXPLODE_VEHICLE` | none |
+
+NativeDB has no command that makes a person or a vehicle in one call and frame. The title does it with functions of its own, and VIper says where they are and what they are handed. The runner writes the steps itself (`src\dll\actors.rs`); nothing of VIper's code is in it. The offsets hold for the one executable that `EXE_BLAKE3` names, and the starter checks that before anything is called:
+
+| Ours | Offset | VIper `game.rs`: line and name |
+|---|---|---|
+| `FIND_MODEL` | `0xbf810` | 428 `GET_ARCHETYPE_FROM_HASH` |
+| `MODEL_LOADED` | `0x4f16110` | 444 `HAS_MODEL_LOADED` |
+| `MODEL_REQUEST` | `0x7a0f90` | 453 `MODEL_REQUEST` |
+| `MODEL_RELEASE` | `0x52d56f0` | 465 `MODEL_REQUEST_RELEASE` |
+| `PERSON_PARAMS` | `0x9ac2e0` | 602 `PED_PARAMS_INIT` |
+| `PERSON_NEW` | `0x3b6a750` | 606 `CREATE_PED_FROM_PARAMS` |
+| `PERSON_DONE` | `0x128ac60` | 610 `PED_POST_CREATE` |
+| `REF_RELEASE` | `0x50cb0e0` | 614 `STREAMING_REF_RELEASE` |
+| `OUTFIT_PICK` | `0x75f0e0` | 759 `PED_DEFAULT_OUTFIT_REQUEST` |
+| `OUTFIT_LOADED` | `0x32ac60` | 763 `PED_OUTFIT_REQUEST_LOADED` |
+| `VEHICLE_PARAMS` | `0x5285ab0` | 802 `VEH_PARAMS_CTOR` |
+| `VEHICLE_NEW` | `0x2363cb0` | 807 `CREATE_VEHICLE_FROM_PARAMS` |
+| `REGISTER` | `0xa7e7e0` | 812 `WORLD_REGISTER_NEW_ENTITY` |
+| `WORLD_ADD` | `0x509c0b0` | 821 `WORLD_ADD` |
+| `WAKE` | `0x15a7a10` | 830 `PHYS_WAKE` |
+| `SEAT` | `0x4c03280` | 1316 `PED_INTO_VEHICLE` |
+| `PERSON_DELETE` | `0x124d700` | 1098 `PED_DELETE` |
+| `VEHICLE_DELETE` | `0x9ea7e0` | 1095 `VEHICLE_DELETE` |
+| `TO_HANDLE` | `0x2a6520` | 1447 `ENTITY_TO_SCRIPT_HANDLE` |
+| `FROM_HANDLE` | `0x350170` | 339 `SCRIPT_HANDLE_TO_ENTITY` |
+| `INVENTORY` | `0x50ab0d0` | 1504 `INVENTORY_GET` |
+| `ADD_WEAPON` | `0x2ee4c60` | 1508 `INV_ADD_WEAPON` |
+| `FIND_ITEM` | `0x1aeeb20` | 1586 `INV_FIND_ITEM_BY_DEF` |
+| `WEAPONS_ON` | `0x4aa44c0` | 1606 `PED_SET_WEAPONS_ENABLED` |
+| `EQUIP` | `0x4aa3160` | 1589 `EQUIP_INVENTORY_WEAPON` |
+| `REQUEST_DEFAULTS` | `0xaaeb6ec` | 458 `MODEL_REQUEST_DEFAULTS` |
+| `VEHICLE_COUNTER` | `0xa21b750` | 840 `VEHICLE_COUNTER` |
+| `WORLD` | `0x99aad30` | 816 `WORLD_ENTITY_MANAGER` |
+| `DEFAULT_LOCATION` | `0xab45df0` | 618 `SCRIPT_OWNER_DEFAULT` |
+| `PHYSICS` | `0xab440c8` | 835 `PHYSICS_WORLD` |
+
+| What | How | Source |
+|---|---|---|
+| A model | looked up by its 64-bit hash, asked for, and used only once `MODEL_LOADED` says so. The kind (person or vehicle) is read from the model itself, so that a wrong hash fails the zone and not the game | VIper `game.rs` lines 428 to 465, `viper-rt\src\engine.rs` |
+| A person | parameters, place, an outfit of the model, and then the title's own steps | the same files, lines 602 to 764 |
+| The outfit | chosen by the title, asked for with `MODEL_REQUEST` up to 8 s ahead (the byte 10 of the outfit and the seventh argument are 1, the rest as for a model), and used only once `OUTFIT_LOADED` says so. VIper lets the title load it at once instead (line 768). From where the runner calls, in the middle of a frame, that stopped the title in its own check at `0x9d9c1f`: seen in the real game on 2026-12-29 | how the title asks: its own code at `0x5bafa20`; the rest: our own |
+| A vehicle | parameters, the vehicle, its registration, and the world once its physics is there. The 2 KiB of parameters stay for good: the title reads them later, and does not say until when | the same files, lines 802 to 840 |
+| The place | the title's own ground below 2 m above the given height, if it is within 5 m of that height; else the given height, after 3 s of waiting | our own |
+| The gangs | the groups `0x0072A73D` and `0x2B2C5C38`, which the title has for two gangs of its own, are made to hate each other for the zone and are neutral again after it | the hashes: the gameplay part of the mod menu of BZRK's bench kit, `gameplay\src\lib.rs`; the rest: our own |
+| Their weapon | the rifle `0x298d4e30`, accuracy 5 %, and the order to fight again every 5 s | the hash: the same file; the rest: our own, so that a fight lasts |
+| A crash | each frame the speed that leads to the end in the time that is left, then `EXPLODE`. The title holds what is far from the player still, whatever speed it is given (the aeroplane of `kit-plane-crash`, 400 m away, moved 2 m in 6 s in the real game on 2026-12-29). So one that is more than 3 m from where it should be is put on its line with `SET_PLACE` from then on | our own |
 
 ### Only checked, never called (2)
 
@@ -263,7 +328,7 @@ The first scouting flight read ground at `control`, so the calls of `probe_groun
 
 ## 12. The heavy track: `tools\heavy_routes.py`, `routes\meridian-heavy.json`
 
-`python tools\heavy_routes.py` writes `sky-run.json`, `blast-plaza.json` and `meridian-heavy.json` from numbers alone, checks them against the rules of `src\route.rs` and `src\track.rs`, and gives the same bytes at each run. Nobody has seen these two paths in the game (section 13).
+`python tools\heavy_routes.py` writes `sky-run.json`, `blast-plaza.json` and `meridian-heavy.json` from numbers alone, checks them against the rules of `src\route.rs` and `src\track.rs`, and gives the same bytes at each run. Nobody has seen these two paths in the game (section 14).
 
 | What | How | Source |
 |---|---|---|
@@ -272,7 +337,22 @@ The first scouting flight read ground at `control`, so the calls of `probe_groun
 | The 76 explosions | from 4.0 s on one every 0.7 s, 12 to 45 m from the player in a direction and at a distance drawn with a fixed seed, 1 m above the player's feet, kind 0 | the rhythm and the distances: the `meteors` switch of BZRK's kit; the places: our own |
 | `river-motorway` | the zone of `meridian-city`, unchanged, as the third zone | section 11 |
 
-## 13. Not confirmed
+## 13. The benchmark kit: `tools\kit_routes.py`, `routes\meridian-kit.json`
+
+`python tools\kit_routes.py` writes the seven `kit-*.json` paths and `meridian-kit.json`, checks them against the rules of `src\route.rs` and `src\track.rs`, and gives the same bytes at each run.
+
+| What | How | Source |
+|---|---|---|
+| The streets | the lines of `beach-boulevard`, `river-motorway` and `waterfront-towers` | section 11 |
+| The heights of roofs and of the plaza | the highest surface under the two flights and on the circle | `map_ground`, measured by flights of the runner in the real game on 2026-12-29 |
+| The door of the club | the place that players are sent to | the list of places of BZRK's bench kit |
+| The inside of the club | the lobby, the way past the bar, the steps and the dance floor | pictures of a flight of the runner that turned around at ten places in there, 2026-12-29 |
+| People and vehicles | hashes of models that the title has | the lists of the mod menu of BZRK's bench kit |
+| Where everybody stands, drives, fights and crashes, and when | drawn on the known ground beside the paths; the same in every flight | our own |
+
+What flights in the real game showed on 2026-12-29 (one build, `mothercore-037`, Series S): all people and vehicles of every zone were made; the gangs took their rifles and fought; the changes of the weather and the clock were held; vehicles crashed and burned.
+
+## 14. Not confirmed
 
 | What | Why | What depends on it |
 |---|---|---|
@@ -281,9 +361,8 @@ The first scouting flight read ground at `control`, so the calls of `probe_groun
 | That the title goes on without the keyboard focus, and streams the world at 20 m/s | no recording has run in a game yet | the recorder. If no new frame comes for 2 s, window and report say so |
 | steenax `ef70b7147` and sandbar `79ae87cc0` themselves | only named in QFV | the credits |
 | `LARP_NO_MODS` | stands only in the probe's brief | whether larp-rtx runs without mods |
-| `invincible`, `no_wanted` and `traffic` in the real game | not flown in the game yet; verified against the stand-in game and against QFV / ScriptHookVI sources | tracks that ask for them. Teleports between zones and clock changes did fly in the game: `meridian-city` on larp-rtx, 2026-12-26, twice |
+| How much `traffic` adds | flown in the game with `meridian-kit` on 2026-12-29, together with `invincible` and `no_wanted`. The game took the commands, but nobody has counted the cars and people that they bring | how heavy a zone is on another build. Teleports between zones and clock changes did fly in the game: `meridian-city`, 2026-12-26, twice |
 | Trees, lamps, signs and cables on the paths of `meridian-city` | the map has only the highest surface of each 3 m cell. One flight on larp-rtx, 2026-12-26, held light and rain in all six zones, and its pictures (one every 6 s) show nothing in the way | whether the camera flies through something between those pictures |
 | Flights of a title that is mapped into private memory (XEL) | XEL 7887e88 reached its world on 2026-12-26, but no flight along the zones was finished | whether XEL leaves the code and the tables at our offsets as they are, and whether the DLL can be loaded there |
-| `explosions` in the real game | not flown in the game yet; verified against the stand-in game and against VIper's source. Not known: whether the title has one handler with this number in the form the scanner accepts, what kind 0 looks like, and whether an explosion moves the picture although no shake is asked for | the `blast-plaza` zone of `meridian-heavy`. Without the command the zone fails and says that a scene control command was not found. A moved picture fails the camera check. Neither is counted as a measurement |
 | The paths of `sky-run` and `blast-plaza` | made from numbers, never flown: no map of the ground was used, and no picture was taken | whether a tower stands in the way at 250 m, whether the world comes in fast enough at 81 m/s, and what the zones show. No check depends on it |
 | `riot`, `gang_war`, `enemies` | no riot native exists in NativeDB; gang/police relationship group hashes and read-back are undocumented; ped spawning/arming require async GC-pinned tasks inside an active script fiber and `TASK_COMBAT_PED` arguments are unverified | left out; tracks asking for them are refused before the game starts |

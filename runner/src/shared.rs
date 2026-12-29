@@ -47,8 +47,9 @@ pub struct StartParams {
 }
 
 /// Handed to the exported `begin_zone` in track mode (`free == MODE_TRACK`).
-/// Followed by `[Sample; samples]`, `[ClockChangeParam; clock_changes]` and
-/// `[ExplosionParam; explosions]`.
+/// Followed by `[Sample; samples]`, `[ClockChangeParam; clock_changes]`,
+/// `[ExplosionParam; explosions]`, `[WeatherChangeParam; weather_changes]` and
+/// `[ActorParam; actors]`.
 #[repr(C)]
 pub struct ZoneParams {
     pub magic: u64,
@@ -70,14 +71,21 @@ pub struct ZoneParams {
     /// Scene controls for this zone (Part 2).
     pub invincible: u32,
     pub no_wanted: u32,
-    /// 0: natural, 1: keep `traffic_factor` for the zone.
+    /// 0: natural, 1: keep `traffic_factor` and `people_factor` for the zone.
     pub has_traffic: u32,
     /// 1: note the height of ground and water below the camera on the route.
     /// 2: also map the ground around the camera.
     pub probe_ground: u32,
+    /// Vehicles, against the title's own number of them.
     pub traffic_factor: f64,
+    /// People on foot, the same way.
+    pub people_factor: f64,
     /// Number of [`ExplosionParam`] entries behind the clock changes.
     pub explosions: u32,
+    /// Number of [`WeatherChangeParam`] entries behind the explosions.
+    pub weather_changes: u32,
+    /// Number of [`ActorParam`] entries behind the weather changes.
+    pub actors: u32,
     /// Fills the gap that would be here.
     pub unused: u32,
 }
@@ -92,6 +100,68 @@ pub struct ExplosionParam {
     pub pos: [f32; 3],
     /// An entry of the title's table of explosions.
     pub kind: u32,
+}
+
+/// From second `t` of the route on, `weather` is held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct WeatherChangeParam {
+    pub t: f64,
+    /// The title's hash of its name.
+    pub weather: u32,
+    /// Fills the gap that would be here.
+    pub unused: u32,
+}
+
+/// What an actor does ([`ActorParam::does`]). Up to [`does::GANG_B`] it is a
+/// person, above that a vehicle.
+pub mod does {
+    pub const STAND: u32 = 0;
+    pub const WANDER: u32 = 1;
+    /// Uses the nearest activity spot of the place: in a club, a dance floor's.
+    pub const DANCE: u32 = 2;
+    /// Armed, and at war with every `GANG_B`.
+    pub const GANG_A: u32 = 3;
+    pub const GANG_B: u32 = 4;
+    pub const PARK: u32 = 5;
+    /// With a driver, who follows the roads.
+    pub const DRIVE: u32 = 6;
+    /// Flies or rolls in a straight line to a place, and explodes there.
+    pub const CRASH: u32 = 7;
+
+    /// By number: the names that a track file uses.
+    pub const NAMES: [&str; 8] =
+        ["stand", "wander", "dance", "gang_a", "gang_b", "park", "drive", "crash"];
+
+    pub fn is_person(does: u32) -> bool {
+        does <= GANG_B
+    }
+}
+
+/// One person or vehicle that is put into a zone when the route reaches `t`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct ActorParam {
+    /// Seconds of the route. At 0 it is there when the route starts.
+    pub t: f64,
+    /// `CRASH`: so long after `t` it arrives at `to`. Else 0.
+    pub for_s: f64,
+    /// The title's 64-bit hash of its model.
+    pub model: u64,
+    /// `DRIVE`: the model of the driver. Else 0.
+    pub driver: u64,
+    /// Where, in the world.
+    pub pos: [f32; 3],
+    /// 0 looks along +Y, a left turn is positive. `CRASH` looks at `to`.
+    pub heading_rad: f32,
+    /// `CRASH`: where it ends. Else zeroes.
+    pub to: [f32; 3],
+    /// `DRIVE`: how fast, in m/s. Else 0.
+    pub speed: f32,
+    /// One of [`does`].
+    pub does: u32,
+    /// Fills the gap that would be here.
+    pub unused: u32,
 }
 
 pub const CRASH_SLOTS: usize = 16;
@@ -264,8 +334,9 @@ pub mod fault {
     pub const TELEPORT_FAILED: u32 = 8192;
     pub const BAD_ZONE: u32 = 16384;
     pub const NO_SUCH_COMMAND: u32 = 32768;
+    pub const NO_SUCH_MODEL: u32 = 65536;
 
-    const NAMES: [(u32, &str); 16] = [
+    const NAMES: [(u32, &str); 17] = [
         (NOT_GIVEN_BACK, "the camera was not given back (no script run came)"),
         (NOT_RESTORED, "a table entry was not restored"),
         (THREADS_INSIDE, "a thread is still in our code"),
@@ -282,12 +353,13 @@ pub mod fault {
         (TELEPORT_FAILED, "the player teleport did not finish cleanly"),
         (BAD_ZONE, "invalid zone parameters or state"),
         (NO_SUCH_COMMAND, "a scene control command was not found uniquely in the title image"),
+        (NO_SUCH_MODEL, "the title has no such person or vehicle model"),
     ];
 
     pub fn names(bits: u32) -> String {
         let mut said: Vec<&str> =
             NAMES.iter().filter(|(b, _)| bits & b != 0).map(|(_, n)| *n).collect();
-        if bits >= NO_SUCH_COMMAND * 2 {
+        if bits >= NO_SUCH_MODEL * 2 {
             said.push("an unknown answer");
         }
         said.join("; ")

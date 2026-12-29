@@ -29,22 +29,27 @@
 //! With `hidden=` and a number a hidden window of its own takes the focus from
 //! its main window so many times; with hidden=child it belongs to a child.
 //! silent=1 does not tell where the image is, and deaf=1 never closes.
+//! skies=all has every weather that has a name, and with ground=near there is
+//! ground everywhere, 2 m below where a search for it starts. `vehicles=` and
+//! vanish=1 are for the people and vehicles of a scene, see `cast.rs`.
 //! It ends by itself with exit code 9 after 120 s, or after `life=` seconds.
 //!
 //! With `--session_name` it is PresentMon, see `present_mon.rs`. With `launch=`
 //! it is a build that starts the game as a second process, see `launcher.rs`.
 
+mod cast;
 mod hidden;
 mod launcher;
 mod prepare;
 mod present_mon;
 
 use std::ffi::c_void;
-use std::sync::Mutex;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use runner_camera::track::MAX_DENSITY;
 use runner_camera::{scan, title};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -120,6 +125,8 @@ struct SceneState {
     police_ignore: bool,
     traffic_calls: u32,
     traffic_this_frame: [f32; 5],
+    /// The highest factors so far: vehicles, then people.
+    top: [f32; 2],
     explosions: u32,
 }
 static SCENE_STATE: Mutex<SceneState> = Mutex::new(SceneState {
@@ -129,6 +136,7 @@ static SCENE_STATE: Mutex<SceneState> = Mutex::new(SceneState {
     police_ignore: false,
     traffic_calls: 0,
     traffic_this_frame: [1.0; 5],
+    top: [1.0; 2],
     explosions: 0,
 });
 
@@ -146,13 +154,27 @@ const RAIN: u32 = title::hash("RAIN");
 /// The title's own name for CLEAR leads to this one.
 const OWN_CLEAR: u32 = 0x1234_5678;
 static SKY: Mutex<Sky> = Mutex::new(Sky { minutes: FOUND_MIN, set_ms: 0, from: 0x55, to: RAIN });
-static WEATHERS: [[u32; title::WEATHER_SIZE / 4]; 3] = [entry(0x55), entry(RAIN), entry(OWN_CLEAR)];
+type Weather = [u32; title::WEATHER_SIZE / 4];
+static WEATHERS: [Weather; 3] = [entry(0x55), entry(RAIN), entry(OWN_CLEAR)];
 static PAIRS: [[u32; 2]; 1] = [[CLEAR, OWN_CLEAR]];
 
-const fn entry(hash: u32) -> [u32; title::WEATHER_SIZE / 4] {
+const fn entry(hash: u32) -> Weather {
     let mut e = [0; title::WEATHER_SIZE / 4];
     e[0] = hash;
     e
+}
+
+/// The title's table of weathers. With skies=all the named ones follow.
+fn weathers() -> &'static [Weather] {
+    static ALL: OnceLock<Vec<Weather>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all = WEATHERS.to_vec();
+        if option("skies").as_deref() == Some("all") {
+            let named = title::WEATHER_NAMES.iter().map(|n| title::hash(n));
+            all.extend(named.filter(|h| ![CLEAR, RAIN].contains(h)).map(entry));
+        }
+        all
+    })
 }
 
 /// A minute of the title takes 2 s, as in the real one.
@@ -292,10 +314,12 @@ unsafe extern "system" fn player(a: *mut Args) {
 }
 unsafe extern "system" fn place(a: *mut Args) {
     unsafe {
-        if given(a, &title::ENTITY_COORDS)[..3] != [21, 22, 0] {
+        let c = given(a, &title::ENTITY_COORDS);
+        let other = if c[..2] == [21, 22] { None } else { cast::place_of(c) };
+        if c[2] != 0 || (c[..2] != [21, 22] && other.is_none()) {
             wrong("GET_ENTITY_COORDS cells");
         }
-        answer(a, PLAYER_STATE.lock().unwrap().pos);
+        answer(a, other.unwrap_or_else(|| PLAYER_STATE.lock().unwrap().pos));
     }
 }
 unsafe extern "system" fn heading(a: *mut Args) {
@@ -429,12 +453,14 @@ unsafe fn set_density(a: *mut Args, idx: usize) {
     unsafe {
         let c = given_scanned(a, &title::TRAFFIC_CMDS[idx]);
         let v = f32::from_bits(c[0] as u32);
-        if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+        if !(0.0..=MAX_DENSITY as f32).contains(&v) {
             wrong(title::TRAFFIC_CMDS[idx].name);
         }
         let mut s = SCENE_STATE.lock().unwrap();
         s.traffic_calls += 1;
         s.traffic_this_frame[idx] = v;
+        let top = &mut s.top[usize::from(idx > 2)];
+        *top = top.max(v);
     }
 }
 unsafe extern "system" fn density_0(a: *mut Args) {
@@ -457,16 +483,17 @@ unsafe extern "system" fn request_collision(a: *mut Args) {
         given_scanned(a, &title::REQUEST_COLLISION);
     }
 }
-/// Ground at 5 m, but none west of 0.
+/// Ground at 5 m, but none west of 0, and none above where the search starts.
 unsafe extern "system" fn ground_z(a: *mut Args) {
     unsafe {
         let c = given_scanned(a, &title::GROUND_Z);
         let at = cells_to_vec(c);
-        if at[2] != 1000.0 || c[2] % 4 != 0 || c[3] % 16 != 0 {
+        if !(-1000.0..=1000.0).contains(&at[2]) || c[2] % 4 != 0 || c[3] % 16 != 0 {
             wrong("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD cells");
         }
-        if at[0] >= 0.0 {
-            (c[2] as usize as *mut f32).write(5.0);
+        let near = option("ground").as_deref() == Some("near");
+        if near || (at[0] >= 0.0 && at[2] >= 5.0) {
+            (c[2] as usize as *mut f32).write(if near { at[2] - 2.0 } else { 5.0 });
             (c[3] as usize as *mut [f32; 3]).write([0.0, 0.0, 1.0]);
             *(*a).ret = 1;
         }
@@ -576,7 +603,7 @@ unsafe extern "system" fn set_clock(a: *mut Args) {
 }
 unsafe extern "system" fn set_weather(a: *mut Args) {
     let c = unsafe { given(a, &title::SET_WEATHER) };
-    let known = WEATHERS.iter().any(|w| u64::from(w[0]) == c[0]);
+    let known = weathers().iter().any(|w| u64::from(w[0]) == c[0]);
     if c[1..7] != [1, 1, 0, 0, 0, 1] || !known {
         wrong("SET_WEATHER_TYPE cells");
     }
@@ -722,9 +749,11 @@ unsafe fn lay_out() -> usize {
             (title::ON_ROAD, on_road),
             (title::ADD_EXPLOSION, add_explosion),
         ];
+        cast::lay_out(base);
         if option("noscene").as_deref() != Some("1") {
-            for (i, (c, f)) in scanned_cmds.into_iter().enumerate() {
+            for (i, (c, f)) in scanned_cmds.into_iter().chain(cast::COMMANDS).enumerate() {
                 let code = scan::make_test_handler(c.number, f as usize);
+                assert!(0x100 + i * 0x100 + code.len() < 0x2000);
                 let dst = text_sec.add(0x100 + i * 0x100);
                 dst.copy_from_nonoverlapping(code.as_ptr(), code.len());
             }
@@ -770,7 +799,7 @@ unsafe fn lay_out() -> usize {
         commit(base, title::PLAYER_OBJECT, 8);
         commit(base, title::HOUR, 8);
         for ((count, at), n, table) in [
-            (title::WEATHERS, WEATHERS.len(), WEATHERS.as_ptr() as usize),
+            (title::WEATHERS, weathers().len(), weathers().as_ptr() as usize),
             (title::WEATHER_PAIRS, PAIRS.len(), PAIRS.as_ptr() as usize),
         ] {
             commit(base, count, 4).cast::<u32>().write(n as u32);
@@ -882,6 +911,7 @@ fn play() {
             unsafe { (std::hint::black_box(0) as *mut u32).write_volatile(0) };
         }
         if PUTS.load(SeqCst) < pause || ms - *paused_ms.get_or_insert(ms) >= resume_ms {
+            cast::frame(frame);
             // Per-frame density multipliers reset to natural (1.0) each frame.
             SCENE_STATE.lock().unwrap().traffic_this_frame = [1.0; 5];
             word(title::SCRIPTS_RUN).store(1, SeqCst);
@@ -921,10 +951,18 @@ fn exit_code() -> i32 {
     let ps = PLAYER_STATE.lock().unwrap();
     let sc = SCENE_STATE.lock().unwrap();
     println!(
-        "scene_summary invincible_calls={} wanted_cleared={} traffic_calls={} explosions={}",
-        ps.invincible_on_calls, sc.wanted_cleared, sc.traffic_calls, sc.explosions
+        "scene_summary invincible_calls={} wanted_cleared={} traffic_calls={} explosions={} {} \
+         top_traffic={} top_people={}",
+        ps.invincible_on_calls,
+        sc.wanted_cleared,
+        sc.traffic_calls,
+        sc.explosions,
+        cast::summary(),
+        sc.top[0],
+        sc.top[1]
     );
-    let scene_back = !ps.invincible
+    let scene_back = cast::is_back()
+        && !ps.invincible
         && !sc.wanted_disabled
         && !sc.police_ignore
         && sc.max_wanted == 5

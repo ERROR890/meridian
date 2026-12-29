@@ -7,6 +7,7 @@ use std::mem::{size_of, transmute};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+use super::actors::ActorCmds;
 use crate::log::Sky;
 use crate::scan;
 use crate::title::{self, Command};
@@ -33,7 +34,7 @@ pub struct Title {
     pub base: usize,
 }
 
-fn cells(v: [f32; 3]) -> [u64; 2] {
+pub fn cells(v: [f32; 3]) -> [u64; 2] {
     let [x, y, z] = v.map(|f| u64::from(f.to_bits()));
     [x | y << 32, z]
 }
@@ -96,7 +97,8 @@ struct ProbeOut {
     water: [f32; 4],
 }
 struct ProbeCell(UnsafeCell<ProbeOut>);
-// SAFETY: used only by `Title::heights`, which one thread at a time calls.
+// SAFETY: used only by `Title::heights` and `Title::ground_below`, which one
+// thread at a time calls.
 unsafe impl Sync for ProbeCell {}
 static PROBE_OUT: ProbeCell =
     ProbeCell(UnsafeCell::new(ProbeOut { normal: [0.0; 4], ground: [0.0; 4], water: [0.0; 4] }));
@@ -111,6 +113,7 @@ pub struct SceneNatives {
     pub traffic: Option<Result<TrafficCmds, ()>>,
     pub probe: Option<Result<ProbeCmds, ()>>,
     pub explosion: Option<Result<usize, ()>>,
+    pub actors: Option<Result<ActorCmds, ()>>,
 }
 
 impl SceneNatives {
@@ -162,6 +165,24 @@ impl SceneNatives {
             // SAFETY: checked PE image.
             let found = unsafe { scan::resolve_in_image(base, &[title::ADD_EXPLOSION.number]) };
             found.first().copied().flatten().ok_or(())
+        });
+        res.ok()
+    }
+
+    /// Resolves the commands for `actors` uniquely in `base`, caching the
+    /// result.
+    ///
+    /// # Safety
+    /// `base` is the checked PE image of the title.
+    pub unsafe fn actors(&mut self, base: usize) -> Option<ActorCmds> {
+        // SAFETY: checked PE image.
+        let probe = unsafe { self.probe(base) }?;
+        let res = *self.actors.get_or_insert_with(|| {
+            let want: Vec<u64> = title::acting::ALL.iter().map(|c| c.number).collect();
+            // SAFETY: checked PE image.
+            let found = unsafe { scan::resolve_in_image(base, &want) };
+            let rvas: Option<Vec<usize>> = found.into_iter().collect();
+            rvas.and_then(|v| v.try_into().ok()).map(|rvas| ActorCmds { rvas, probe }).ok_or(())
         });
         res.ok()
     }
@@ -327,11 +348,13 @@ impl Title {
         unsafe { self.call_rva(nw.disable_wanted, &[p.0, p.1, u64::from(on)]) };
     }
 
-    pub unsafe fn set_traffic_density(self, tr: TrafficCmds, factor: f32) {
-        let cell = u64::from(factor.to_bits());
-        for rva in tr.rvas {
+    /// Vehicles and people, against the title's own number of them. The first
+    /// three commands are for vehicles.
+    pub unsafe fn set_traffic_density(self, tr: TrafficCmds, [vehicles, people]: [f32; 2]) {
+        for (i, rva) in tr.rvas.into_iter().enumerate() {
+            let factor = if i < 3 { vehicles } else { people };
             // SAFETY: as `call_rva`.
-            unsafe { self.call_rva(rva, &[cell]) };
+            unsafe { self.call_rva(rva, &[u64::from(factor.to_bits())]) };
         }
     }
 
@@ -359,6 +382,19 @@ impl Title {
             let z = &raw mut (*out).water;
             let found = self.call_rva(pr.water, &[at[0], at[1], z as u64])[0];
             (ground, known(found, z.cast::<f32>().read_volatile()))
+        }
+    }
+
+    /// The height of the first surface below `from`, also inside a building.
+    pub unsafe fn ground_below(self, pr: ProbeCmds, from: [f32; 3]) -> Option<f32> {
+        let ([a, b], out) = (cells(from), PROBE_OUT.0.get());
+        // SAFETY: as `heights`.
+        unsafe {
+            out.write(ProbeOut { normal: [0.0; 4], ground: [0.0; 4], water: [0.0; 4] });
+            let (z, normal) = (&raw mut (*out).ground, &raw mut (*out).normal);
+            let found = self.call_rva(pr.ground, &[a, b, z as u64, normal as u64])[0];
+            let z = z.cast::<f32>().read_volatile();
+            (found as u32 != 0 && z.is_finite()).then_some(z)
         }
     }
 
@@ -451,13 +487,13 @@ impl Title {
         unsafe { self.call(&title::SET_CLOCK, &[u64::from(hour), u64::from(minute), 0, 0]) };
     }
 
-    /// At once, and the title keeps it.
     /// Sets off an explosion at `pos`, found by `SceneNatives::explosion`.
     pub unsafe fn add_explosion(self, rva: usize, pos: [f32; 3], kind: u32) {
         // SAFETY: as `call_rva`.
         unsafe { self.call_rva(rva, &explosion_cells(pos, kind)) };
     }
 
+    /// At once, and the title keeps it.
     pub unsafe fn set_weather(self, hash: u32) {
         // SAFETY: as `call`.
         unsafe { self.call(&title::SET_WEATHER, &weather_cells(hash)) };

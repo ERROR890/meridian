@@ -244,7 +244,7 @@ fn time(text: &str) -> Option<(u32, u32)> {
 }
 
 /// A name, or `0x` and the title's hash of one.
-fn hash_of(text: &str) -> Option<u32> {
+pub fn hash_of(text: &str) -> Option<u32> {
     if let Some(hex) = text.strip_prefix("0x") {
         return u32::from_str_radix(hex, 16).ok().filter(|h| *h != 0);
     }

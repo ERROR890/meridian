@@ -3,11 +3,12 @@
 //! missing, damaged or not a number fails.
 
 use crate::flight::{Phase, Plan, TRIES, TRY_M, try_number};
-use crate::log::{Frame, Log, TrackLog, Write};
+use crate::log::{ActorEvent, Frame, Log, TrackLog, Write, event};
 use crate::ready::{Gate, Waiting};
 use crate::route::{ClockChange, Pose, clock_at, distance, turn_between};
-use crate::shared::ExplosionParam;
+use crate::shared::{ActorParam, ExplosionParam, does};
 use crate::title::weather_text;
+use crate::track::WeatherChange;
 
 pub const MAX_POS_M: f64 = 0.10;
 pub const MAX_ANGLE_DEG: f64 = 2.0;
@@ -53,6 +54,9 @@ pub struct Asked {
     pub place: Option<[f64; 3]>,
     /// The explosions of the zone's scene, in the order of their times.
     pub explosions: Vec<ExplosionParam>,
+    pub weather_changes: Vec<WeatherChange>,
+    /// The people and vehicles of the zone's scene, the same way.
+    pub actors: Vec<ActorParam>,
 }
 
 /// What a log shows. A pass has no `failed` lines.
@@ -175,6 +179,8 @@ fn judge_body(v: &mut Verdict, log: &Log, asked: &Asked) {
     samples(v, log, asked.plan.path.seconds());
     sky(v, log, asked);
     explosions(v, log, asked);
+    weather_changes(v, log, asked);
+    actors(v, log, asked);
     given_back(v, log);
 }
 
@@ -201,6 +207,95 @@ fn explosions(v: &mut Verdict, log: &Log, asked: &Asked) {
     if late > EXPLOSION_LATE_S {
         v.notes.push(format!("an explosion came {late:.2} s after its time"));
     }
+}
+
+/// The same for the weather, by the names that the track gives.
+fn weather_changes(v: &mut Verdict, log: &Log, asked: &Asked) {
+    let (want, got) = (&asked.weather_changes, &log.weather_changes);
+    v.check(got.len() == want.len(), || {
+        format!("the weather was changed {} times, the scene has {}", got.len(), want.len())
+    });
+    let bad = want
+        .iter()
+        .zip(got)
+        .position(|(w, g)| w.weather_hash != g.asked || g.t.is_nan() || g.t < w.t);
+    if let Some(i) = bad {
+        v.failed.push(format!("change {} of the weather in the log is not the scene's", i + 1));
+        return;
+    }
+    let late = want.iter().zip(got).map(|(w, g)| g.t - w.t).fold(0.0, f64::max);
+    if late > EXPLOSION_LATE_S {
+        v.notes.push(format!("a change of the weather came {late:.2} s after its time"));
+    }
+}
+
+/// A crash further from its place than this is named.
+const CRASH_OFF_M: f64 = 10.0;
+
+/// Everybody of the scene was there, and every crash came. Whoever is missing
+/// makes the scene lighter than the one asked for. What came late is only
+/// named, as an explosion is. What they do is the title's own affair.
+fn actors(v: &mut Verdict, log: &Log, asked: &Asked) {
+    let want = &asked.actors;
+    if log.actors.iter().any(|e| e.actor as usize >= want.len()) {
+        v.failed.push("the log has an actor that is not of the scene".into());
+        return;
+    }
+    if want.is_empty() {
+        return;
+    }
+    let first = |i: usize, what: u32| -> Option<&ActorEvent> {
+        log.actors.iter().find(|e| (e.actor as usize, e.what) == (i, what))
+    };
+    let count = |what: u32| (0..want.len()).filter(|i| first(*i, what).is_some()).count();
+    let mut late = 0f64;
+    let mut in_place = 0;
+    for (i, a) in want.iter().enumerate() {
+        let number = i + 1;
+        let Some(made) = first(i, event::MADE) else {
+            v.failed.push(format!("actor {number} was never there"));
+            continue;
+        };
+        late = late.max(made.t - a.t);
+        if let Some(acts) = first(i, event::ACTS) {
+            late = late.max(acts.t - a.t);
+        }
+        if a.does != does::CRASH {
+            continue;
+        }
+        let Some(end) = first(i, event::EXPLODED) else {
+            v.failed.push(format!("the crash of actor {number} never came"));
+            continue;
+        };
+        let after = end.t - (a.t + a.for_s);
+        v.check(after >= 0.0, || format!("the crash of actor {number} came before its time"));
+        late = late.max(after);
+        let off = distance(wide(end.pos), wide(a.to));
+        if off <= CRASH_OFF_M {
+            in_place += 1;
+        } else {
+            v.notes.push(format!("the crash of actor {number} was {off:.1} m from its place"));
+        }
+    }
+    if late > EXPLOSION_LATE_S {
+        v.notes.push(format!("an actor came {late:.2} s after its time"));
+    }
+    let is = |what: fn(u32) -> bool| want.iter().filter(|a| what(a.does)).count();
+    let of = |n: usize, all: usize, text: &str| {
+        if all == 0 { String::new() } else { format!(", {n} of {all} {text}") }
+    };
+    v.notes.push(format!(
+        "people and vehicles: {} of {} were there{}{}{}{}",
+        count(event::MADE),
+        want.len(),
+        of(count(event::ARMED), is(|d| matches!(d, does::GANG_A | does::GANG_B)), "armed"),
+        of(count(event::AT_SPOT), is(|d| d == does::DANCE), "at an activity spot"),
+        of(in_place, is(|d| d == does::CRASH), "crashes in place"),
+        match count(event::GONE) {
+            0 => String::new(),
+            n => format!(", {n} taken away by the game before the end"),
+        }
+    ));
 }
 
 /// Judges the log of a recording: everything was given back. The samples were
@@ -598,7 +693,17 @@ fn sky(v: &mut Verdict, log: &Log, asked: &Asked) {
             });
         }
     }
-    let other = held().find(|s| (s.from, s.to) != (meant, meant));
+    // The weather of a time, and for a moment after a change also the last one.
+    let weathers = |t: f64| {
+        let at = |t: f64| {
+            log.weather_changes.iter().take_while(|c| c.t <= t).last().map_or(meant, |c| c.meant)
+        };
+        [at(t), at(t - CHANGE_GRACE_S)]
+    };
+    let other = held().find(|s| {
+        let good = weathers(seconds(log, from, s.at));
+        !good.contains(&s.from) || !good.contains(&s.to)
+    });
     if let Some(s) = other {
         // Record weather drift as a note rather than aborting the flight, so builds
         // with dynamic weather overrides (e.g. LARP_WEATHER_FIX) still finish all zones
@@ -607,7 +712,7 @@ fn sky(v: &mut Verdict, log: &Log, asked: &Asked) {
             "weather not held (warning): from {} to {} during the route instead of {}",
             weather_text(s.from),
             weather_text(s.to),
-            weather_text(meant)
+            weather_text(weathers(seconds(log, from, s.at))[0])
         ));
     }
     sky_before_and_after(v, log);

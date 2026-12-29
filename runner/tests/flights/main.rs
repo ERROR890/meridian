@@ -3,6 +3,7 @@
 //! CreateRemoteThread, a real table swap. No game and no PresentMon is
 //! involved, and no key is sent to the desktop. The tests run side by side.
 
+mod actors;
 mod bench;
 mod launched;
 mod recordings;

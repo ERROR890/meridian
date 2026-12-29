@@ -23,7 +23,7 @@ const ZONE1_ROUTE: &str = r#"{
         {"t": 3.0, "x": 106.0, "y": 200.0, "z": 25.0, "yaw": 20.0, "pitch": -10.0}
     ]}"#;
 
-const ZONE2_ROUTE: &str = r#"{
+pub const ZONE2_ROUTE: &str = r#"{
     "schema": 1, "name": "beta", "origin": "made up for track test",
     "time_of_day": "08:00", "weather": "RAIN", "fov_deg": 55.0,
     "samples": [
@@ -31,7 +31,7 @@ const ZONE2_ROUTE: &str = r#"{
         {"t": 3.0, "x": -300.0, "y": -394.0, "z": 30.0, "yaw": -70.0, "pitch": -5.0}
     ]}"#;
 
-fn write_track(dir: &Path, r1: &str, r2: &str, track_json: &str) -> Track {
+pub fn write_track(dir: &Path, r1: &str, r2: &str, track_json: &str) -> Track {
     let folder = dir.join("track-files");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("alpha.json"), r1).unwrap();
@@ -336,7 +336,7 @@ fn the_explosions_of_a_scene_are_set_off_on_the_route() {
     // The game got each of them once, with the cells it knows, while the player could not die.
     let stdout = std::fs::read_to_string(f.out.join("game-stdout.txt")).unwrap();
     let line = stdout.lines().find(|l| l.starts_with("scene_summary ")).unwrap_or("");
-    assert!(line.ends_with(" explosions=4"), "{line}");
+    assert!(line.contains(" explosions=4 "), "{line}");
 }
 
 /// The files that ship, not ones made up for a test: every sample of the fast
@@ -356,7 +356,7 @@ fn the_shipped_heavy_track_passes_in_the_stand_in_game() {
     assert_eq!(set_off, [0, 76, 0]);
     let stdout = std::fs::read_to_string(f.out.join("game-stdout.txt")).unwrap();
     let line = stdout.lines().find(|l| l.starts_with("scene_summary ")).unwrap_or("");
-    assert!(line.ends_with(" explosions=76"), "{line}");
+    assert!(line.contains(" explosions=76 "), "{line}");
 }
 
 #[test]

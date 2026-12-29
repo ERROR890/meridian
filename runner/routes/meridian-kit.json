@@ -1,0 +1,3163 @@
+{
+  "schema": 1,
+  "name": "meridian-kit",
+  "origin": "Made by BZRK for Meridian (GPL-3.0-only).",
+  "zones": [
+    {
+      "name": "kit-flight",
+      "route": "kit-flight.json",
+      "place": {
+        "x": -666.1,
+        "y": -282.0,
+        "z": 2.0
+      },
+      "settle_s": 6.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 1.0,
+          "people": 1.0
+        }
+      }
+    },
+    {
+      "name": "kit-weather",
+      "route": "kit-weather.json",
+      "place": {
+        "x": 1930.0,
+        "y": 330.0,
+        "z": 3.0
+      },
+      "settle_s": 6.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 3.0,
+          "people": 1.5
+        },
+        "weather_changes": [
+          {
+            "t": 5.0,
+            "weather": "OVERCAST"
+          },
+          {
+            "t": 10.0,
+            "weather": "RAIN"
+          },
+          {
+            "t": 15.0,
+            "weather": "THUNDERSTORM"
+          },
+          {
+            "t": 21.0,
+            "weather": "FOG"
+          },
+          {
+            "t": 26.0,
+            "weather": "CLEAR"
+          }
+        ],
+        "actors": [
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x72373068d9e0599e",
+            "east_m": 1.8,
+            "north_m": 8.0,
+            "up_m": -0.7,
+            "heading_deg": 0.0,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": -1.8,
+            "north_m": 20.0,
+            "up_m": -0.7,
+            "heading_deg": -180.0,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": 1.8,
+            "north_m": 32.0,
+            "up_m": -0.7,
+            "heading_deg": 0.0,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": -1.8,
+            "north_m": 44.0,
+            "up_m": -0.7,
+            "heading_deg": -180.0,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x096412be222f408b",
+            "east_m": 1.8,
+            "north_m": 56.0,
+            "up_m": -0.7,
+            "heading_deg": 0.0,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 16.5,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": -1.8,
+            "north_m": 684.0,
+            "up_m": 0.8,
+            "heading_deg": -180.0,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 17.0,
+            "does": "drive",
+            "model": "0x1226efafee3cce80",
+            "east_m": 1.8,
+            "north_m": 698.0,
+            "up_m": 0.8,
+            "heading_deg": 0.0,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 17.5,
+            "does": "drive",
+            "model": "0xe10ec77986103679",
+            "east_m": -1.8,
+            "north_m": 712.0,
+            "up_m": 0.8,
+            "heading_deg": -180.0,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 18.0,
+            "does": "drive",
+            "model": "0x6d2e53bdc0867be1",
+            "east_m": 1.8,
+            "north_m": 726.0,
+            "up_m": 0.8,
+            "heading_deg": 0.0,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 18.0,
+            "does": "drive",
+            "model": "0x81bdc927ee9c8d03",
+            "east_m": -1.8,
+            "north_m": 740.0,
+            "up_m": 0.8,
+            "heading_deg": -180.0,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 18.5,
+            "does": "drive",
+            "model": "0x72373068d9e0599e",
+            "east_m": 1.8,
+            "north_m": 754.0,
+            "up_m": 0.8,
+            "heading_deg": 0.0,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 19.0,
+            "does": "drive",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": -1.8,
+            "north_m": 768.0,
+            "up_m": 0.8,
+            "heading_deg": -180.0,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 12.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "kit-club",
+      "route": "kit-club.json",
+      "place": {
+        "x": -669.54,
+        "y": 472.7,
+        "z": 2.65
+      },
+      "settle_s": 10.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 1.0,
+          "people": 3.0
+        },
+        "actors": [
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": 3.39,
+            "north_m": 1.15,
+            "up_m": -0.2,
+            "heading_deg": 125.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x307fdbb5e2d7b09b",
+            "east_m": 4.23,
+            "north_m": 1.58,
+            "up_m": -0.2,
+            "heading_deg": 150.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xf404154f7cfdecae",
+            "east_m": 4.65,
+            "north_m": 2.43,
+            "up_m": -0.2,
+            "heading_deg": 125.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": 5.5,
+            "north_m": 2.86,
+            "up_m": -0.2,
+            "heading_deg": 125.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x5811c7659f82fbab",
+            "east_m": 5.92,
+            "north_m": 3.71,
+            "up_m": -0.2,
+            "heading_deg": 150.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": 6.76,
+            "north_m": 4.14,
+            "up_m": -0.2,
+            "heading_deg": 125.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x91d8f38c82134e06",
+            "east_m": 7.18,
+            "north_m": 4.99,
+            "up_m": -0.2,
+            "heading_deg": 125.35
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xd4cb29af7a2c9401",
+            "east_m": 8.03,
+            "north_m": 5.42,
+            "up_m": -0.2,
+            "heading_deg": 150.35
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": -15.41,
+            "north_m": 21.3,
+            "up_m": -1.2,
+            "heading_deg": -44.64
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": -15.91,
+            "north_m": 22.7,
+            "up_m": -1.2,
+            "heading_deg": -59.7
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xd4cb29af7a2c9401",
+            "east_m": -15.91,
+            "north_m": 28.3,
+            "up_m": -1.2,
+            "heading_deg": -123.99
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xf404154f7cfdecae",
+            "east_m": -15.41,
+            "north_m": 29.7,
+            "up_m": -1.2,
+            "heading_deg": -138.08
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": -14.01,
+            "north_m": 20.9,
+            "up_m": -1.2,
+            "heading_deg": -30.09
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xd4cb29af7a2c9401",
+            "east_m": -14.01,
+            "north_m": 29.3,
+            "up_m": -1.2,
+            "heading_deg": -147.48
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": -12.61,
+            "north_m": 24.1,
+            "up_m": -1.2,
+            "heading_deg": -43.78
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": -13.11,
+            "north_m": 25.5,
+            "up_m": -1.2,
+            "heading_deg": -96.91
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x91d8f38c82134e06",
+            "east_m": -12.61,
+            "north_m": 26.9,
+            "up_m": -1.2,
+            "heading_deg": -144.29
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": -11.21,
+            "north_m": 23.7,
+            "up_m": -1.2,
+            "heading_deg": 8.88
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": -11.71,
+            "north_m": 25.1,
+            "up_m": -1.2,
+            "heading_deg": -51.34
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": -11.21,
+            "north_m": 26.5,
+            "up_m": -1.2,
+            "heading_deg": 168.23
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xf404154f7cfdecae",
+            "east_m": -9.81,
+            "north_m": 24.1,
+            "up_m": -1.2,
+            "heading_deg": 53.97
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": -10.31,
+            "north_m": 25.5,
+            "up_m": -1.2,
+            "heading_deg": 99.87
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x91d8f38c82134e06",
+            "east_m": -9.81,
+            "north_m": 29.7,
+            "up_m": -1.2,
+            "heading_deg": 159.44
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x307fdbb5e2d7b09b",
+            "east_m": -8.41,
+            "north_m": 20.9,
+            "up_m": -1.2,
+            "heading_deg": 34.73
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": -8.41,
+            "north_m": 29.3,
+            "up_m": -1.2,
+            "heading_deg": 142.67
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x91d8f38c82134e06",
+            "east_m": -7.01,
+            "north_m": 21.3,
+            "up_m": -1.2,
+            "heading_deg": 48.05
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0x307fdbb5e2d7b09b",
+            "east_m": -7.51,
+            "north_m": 22.7,
+            "up_m": -1.2,
+            "heading_deg": 56.65
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xf404154f7cfdecae",
+            "east_m": -7.01,
+            "north_m": 26.9,
+            "up_m": -1.2,
+            "heading_deg": 109.78
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": -7.51,
+            "north_m": 28.3,
+            "up_m": -1.2,
+            "heading_deg": 127.22
+          },
+          {
+            "t": 0.0,
+            "does": "dance",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": -7.01,
+            "north_m": 29.7,
+            "up_m": -1.2,
+            "heading_deg": 134.68
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xf404154f7cfdecae",
+            "east_m": -17.86,
+            "north_m": 20.7,
+            "up_m": -0.2,
+            "heading_deg": -54.29
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": -17.86,
+            "north_m": 22.0,
+            "up_m": -0.2,
+            "heading_deg": -62.72
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": -17.86,
+            "north_m": 23.3,
+            "up_m": -0.2,
+            "heading_deg": -72.65
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": -17.86,
+            "north_m": 24.6,
+            "up_m": -0.2,
+            "heading_deg": -83.76
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x91d8f38c82134e06",
+            "east_m": -17.86,
+            "north_m": 25.9,
+            "up_m": -0.2,
+            "heading_deg": -95.36
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x307fdbb5e2d7b09b",
+            "east_m": -17.86,
+            "north_m": 27.2,
+            "up_m": -0.2,
+            "heading_deg": -106.53
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x5811c7659f82fbab",
+            "east_m": -17.86,
+            "north_m": 28.5,
+            "up_m": -0.2,
+            "heading_deg": -116.57
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xd4cb29af7a2c9401",
+            "east_m": -17.86,
+            "north_m": 29.8,
+            "up_m": -0.2,
+            "heading_deg": -125.11
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xf404154f7cfdecae",
+            "east_m": -16.46,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": -38.44
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xd7bef0bf9aedc957",
+            "east_m": -15.16,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": -30.43
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0xb2e0d4ce7c575834",
+            "east_m": -13.86,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": -20.85
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x462ca4008ce9cb29",
+            "east_m": -12.56,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": -9.9
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x91d8f38c82134e06",
+            "east_m": -11.26,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": 1.82
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x307fdbb5e2d7b09b",
+            "east_m": -9.96,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": 13.39
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x5811c7659f82fbab",
+            "east_m": -8.66,
+            "north_m": 19.0,
+            "up_m": -0.2,
+            "heading_deg": 23.96
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x83a3fd67bae4c21f",
+            "east_m": -11.46,
+            "north_m": 32.9,
+            "up_m": 0.35,
+            "heading_deg": -180.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "kit-highway",
+      "route": "kit-highway.json",
+      "place": {
+        "x": -1611.75,
+        "y": 423.72,
+        "z": 3.26
+      },
+      "settle_s": 6.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 2.0,
+          "people": 1.0
+        },
+        "explosions": [
+          {
+            "t": 8.0,
+            "east_m": -725.11,
+            "north_m": 485.58,
+            "up_m": 0.71,
+            "kind": 0
+          },
+          {
+            "t": 8.5,
+            "east_m": -721.2,
+            "north_m": 486.17,
+            "up_m": 0.93,
+            "kind": 0
+          },
+          {
+            "t": 27.5,
+            "east_m": -455.18,
+            "north_m": 205.55,
+            "up_m": -0.35,
+            "kind": 0
+          },
+          {
+            "t": 28.0,
+            "east_m": -455.63,
+            "north_m": 201.58,
+            "up_m": -0.13,
+            "kind": 0
+          },
+          {
+            "t": 31.5,
+            "east_m": -452.47,
+            "north_m": 27.29,
+            "up_m": -0.12,
+            "kind": 0
+          },
+          {
+            "t": 32.0,
+            "east_m": -452.51,
+            "north_m": 23.32,
+            "up_m": 0.07,
+            "kind": 0
+          },
+          {
+            "t": 41.5,
+            "east_m": -142.35,
+            "north_m": -25.43,
+            "up_m": -0.04,
+            "kind": 0
+          },
+          {
+            "t": 42.0,
+            "east_m": -138.35,
+            "north_m": -25.25,
+            "up_m": 0.17,
+            "kind": 0
+          },
+          {
+            "t": 51.5,
+            "east_m": 48.8,
+            "north_m": 100.4,
+            "up_m": 0.01,
+            "kind": 0
+          },
+          {
+            "t": 55.5,
+            "east_m": 41.74,
+            "north_m": 101.89,
+            "up_m": 0.02,
+            "kind": 0
+          },
+          {
+            "t": 58.5,
+            "east_m": 50.23,
+            "north_m": 96.61,
+            "up_m": -0.01,
+            "kind": 0
+          }
+        ],
+        "actors": [
+          {
+            "t": 2.0,
+            "does": "drive",
+            "model": "0x72373068d9e0599e",
+            "east_m": -901.95,
+            "north_m": 486.03,
+            "up_m": 7.2,
+            "heading_deg": -94.65,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 6.5,
+            "does": "crash",
+            "model": "0x72373068d9e0599e",
+            "east_m": -758.57,
+            "north_m": 477.88,
+            "up_m": 0.67,
+            "heading_deg": -77.04,
+            "to": {
+              "east_m": -725.11,
+              "north_m": 485.58,
+              "up_m": -0.09
+            },
+            "for_s": 1.5
+          },
+          {
+            "t": 6.5,
+            "does": "crash",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": -696.07,
+            "north_m": 492.98,
+            "up_m": 0.49,
+            "heading_deg": 104.29,
+            "to": {
+              "east_m": -725.11,
+              "north_m": 485.58,
+              "up_m": -0.09
+            },
+            "for_s": 1.5
+          },
+          {
+            "t": 8.5,
+            "does": "drive",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": -614.77,
+            "north_m": 504.02,
+            "up_m": 5.82,
+            "heading_deg": -77.28,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 11.0,
+            "does": "drive",
+            "model": "0x1226efafee3cce80",
+            "east_m": -506.78,
+            "north_m": 531.3,
+            "up_m": 9.98,
+            "heading_deg": -75.64,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 14.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": -359.47,
+            "north_m": 552.51,
+            "up_m": 8.95,
+            "heading_deg": -162.79
+          },
+          {
+            "t": 14.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": -361.92,
+            "north_m": 533.81,
+            "up_m": 7.48,
+            "heading_deg": 0.87
+          },
+          {
+            "t": 14.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": -364.92,
+            "north_m": 550.82,
+            "up_m": 8.95,
+            "heading_deg": -162.79
+          },
+          {
+            "t": 14.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": -357.22,
+            "north_m": 533.88,
+            "up_m": 7.48,
+            "heading_deg": 0.87
+          },
+          {
+            "t": 14.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": -360.99,
+            "north_m": 554.07,
+            "up_m": 9.06,
+            "heading_deg": -158.91
+          },
+          {
+            "t": 14.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": -362.9,
+            "north_m": 532.05,
+            "up_m": 7.29,
+            "heading_deg": -0.09
+          },
+          {
+            "t": 14.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": -364.91,
+            "north_m": 552.56,
+            "up_m": 9.06,
+            "heading_deg": -158.91
+          },
+          {
+            "t": 14.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": -356.7,
+            "north_m": 532.04,
+            "up_m": 7.29,
+            "heading_deg": -0.09
+          },
+          {
+            "t": 17.0,
+            "does": "drive",
+            "model": "0x81bdc927ee9c8d03",
+            "east_m": -394.13,
+            "north_m": 465.02,
+            "up_m": -0.3,
+            "heading_deg": 145.39,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 21.0,
+            "does": "drive",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": -428.29,
+            "north_m": 398.37,
+            "up_m": -0.97,
+            "heading_deg": 168.71,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 25.5,
+            "does": "crash",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": -451.48,
+            "north_m": 245.58,
+            "up_m": -1.25,
+            "heading_deg": 174.72,
+            "to": {
+              "east_m": -455.18,
+              "north_m": 205.55,
+              "up_m": -1.15
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 25.5,
+            "does": "crash",
+            "model": "0x1226efafee3cce80",
+            "east_m": -455.59,
+            "north_m": 165.48,
+            "up_m": -0.94,
+            "heading_deg": -0.59,
+            "to": {
+              "east_m": -455.18,
+              "north_m": 205.55,
+              "up_m": -1.15
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 29.5,
+            "does": "crash",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": -454.91,
+            "north_m": 67.27,
+            "up_m": -0.89,
+            "heading_deg": -176.51,
+            "to": {
+              "east_m": -452.47,
+              "north_m": 27.29,
+              "up_m": -0.92
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 29.5,
+            "does": "crash",
+            "model": "0xe10ec77986103679",
+            "east_m": -447.79,
+            "north_m": -12.56,
+            "up_m": -0.9,
+            "heading_deg": 6.71,
+            "to": {
+              "east_m": -452.47,
+              "north_m": 27.29,
+              "up_m": -0.92
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 31.5,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": -416.39,
+            "north_m": -47.69,
+            "up_m": -0.94,
+            "heading_deg": -95.06,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 35.5,
+            "does": "drive",
+            "model": "0x6d2e53bdc0867be1",
+            "east_m": -295.19,
+            "north_m": -38.18,
+            "up_m": -0.91,
+            "heading_deg": -84.3,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 39.5,
+            "does": "crash",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": -182.38,
+            "north_m": -27.93,
+            "up_m": -0.79,
+            "heading_deg": -86.42,
+            "to": {
+              "east_m": -142.35,
+              "north_m": -25.43,
+              "up_m": -0.84
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 39.5,
+            "does": "crash",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": -102.74,
+            "north_m": -19.63,
+            "up_m": -1.0,
+            "heading_deg": 98.32,
+            "to": {
+              "east_m": -142.35,
+              "north_m": -25.43,
+              "up_m": -0.84
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 42.0,
+            "does": "drive",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": -30.84,
+            "north_m": -9.81,
+            "up_m": -0.94,
+            "heading_deg": -71.56,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 22.0
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 53.64,
+            "north_m": 51.92,
+            "up_m": -0.84,
+            "heading_deg": -3.26
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 57.55,
+            "north_m": 70.14,
+            "up_m": -0.88,
+            "heading_deg": -170.12
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 59.33,
+            "north_m": 51.6,
+            "up_m": -0.84,
+            "heading_deg": -3.26
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 52.92,
+            "north_m": 69.33,
+            "up_m": -0.88,
+            "heading_deg": -170.12
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 53.04,
+            "north_m": 50.25,
+            "up_m": -0.84,
+            "heading_deg": -5.02
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 56.72,
+            "north_m": 71.85,
+            "up_m": -0.88,
+            "heading_deg": -169.34
+          },
+          {
+            "t": 45.0,
+            "does": "park",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 58.51,
+            "north_m": 45.31,
+            "up_m": -0.84,
+            "heading_deg": 52.21
+          },
+          {
+            "t": 45.0,
+            "does": "park",
+            "model": "0x1226efafee3cce80",
+            "east_m": 42.47,
+            "north_m": 100.06,
+            "up_m": -0.78,
+            "heading_deg": 83.68
+          },
+          {
+            "t": 50.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 51.97,
+            "north_m": 74.13,
+            "up_m": -0.88,
+            "heading_deg": 12.72
+          },
+          {
+            "t": 50.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 51.71,
+            "north_m": 92.85,
+            "up_m": -0.83,
+            "heading_deg": -160.26
+          },
+          {
+            "t": 50.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 56.07,
+            "north_m": 75.06,
+            "up_m": -0.88,
+            "heading_deg": 12.72
+          },
+          {
+            "t": 50.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 45.87,
+            "north_m": 90.76,
+            "up_m": -0.83,
+            "heading_deg": -160.26
+          },
+          {
+            "t": 50.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 51.83,
+            "north_m": 72.3,
+            "up_m": -0.88,
+            "heading_deg": 11.87
+          },
+          {
+            "t": 50.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 50.63,
+            "north_m": 94.39,
+            "up_m": -0.82,
+            "heading_deg": -159.95
+          },
+          {
+            "t": 54.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 49.81,
+            "north_m": 78.62,
+            "up_m": -0.88,
+            "heading_deg": 15.36
+          },
+          {
+            "t": 54.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 49.03,
+            "north_m": 97.24,
+            "up_m": -0.81,
+            "heading_deg": -159.39
+          },
+          {
+            "t": 54.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 55.3,
+            "north_m": 80.13,
+            "up_m": -0.88,
+            "heading_deg": 15.36
+          },
+          {
+            "t": 54.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 44.63,
+            "north_m": 95.59,
+            "up_m": -0.81,
+            "heading_deg": -159.39
+          },
+          {
+            "t": 54.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 51.21,
+            "north_m": 77.17,
+            "up_m": -0.88,
+            "heading_deg": 14.63
+          },
+          {
+            "t": 54.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 49.32,
+            "north_m": 99.3,
+            "up_m": -0.8,
+            "heading_deg": -158.97
+          }
+        ]
+      }
+    },
+    {
+      "name": "kit-plane-crash",
+      "route": "kit-plane-crash.json",
+      "place": {
+        "x": -1301.6,
+        "y": 420.2,
+        "z": 1.45
+      },
+      "settle_s": 10.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 3.0,
+          "people": 2.0
+        },
+        "explosions": [
+          {
+            "t": 28.0,
+            "east_m": -17.92,
+            "north_m": -15.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 28.0,
+            "east_m": -12.92,
+            "north_m": -13.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 28.0,
+            "east_m": -22.92,
+            "north_m": -17.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 28.75,
+            "east_m": -15.92,
+            "north_m": -21.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 29.5,
+            "east_m": -24.92,
+            "north_m": -14.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 30.75,
+            "east_m": -11.92,
+            "north_m": -10.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 32.5,
+            "east_m": -20.92,
+            "north_m": -9.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 35.0,
+            "east_m": -9.92,
+            "north_m": -16.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 38.0,
+            "east_m": -23.92,
+            "north_m": -19.96,
+            "up_m": 0.7,
+            "kind": 0
+          },
+          {
+            "t": 42.0,
+            "east_m": -14.92,
+            "north_m": -11.96,
+            "up_m": 0.7,
+            "kind": 0
+          }
+        ],
+        "actors": [
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x66ec502f0bddff4b",
+            "east_m": 12.87,
+            "north_m": 1.81,
+            "up_m": -0.3,
+            "heading_deg": -172.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0xa2ba3ccb97f41210",
+            "east_m": 7.75,
+            "north_m": 4.57,
+            "up_m": -0.3,
+            "heading_deg": -149.5
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x6f4a92e77592f563",
+            "east_m": 7.82,
+            "north_m": 10.38,
+            "up_m": -0.3,
+            "heading_deg": -127.0
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 2.25,
+            "north_m": 8.71,
+            "up_m": -0.3,
+            "heading_deg": -104.5
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": -1.81,
+            "north_m": 12.87,
+            "up_m": -0.3,
+            "heading_deg": -82.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": -4.57,
+            "north_m": 7.75,
+            "up_m": -0.3,
+            "heading_deg": -59.5
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x57703b892e19bfb7",
+            "east_m": -10.38,
+            "north_m": 7.82,
+            "up_m": -0.3,
+            "heading_deg": -37.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": -8.71,
+            "north_m": 2.25,
+            "up_m": -0.3,
+            "heading_deg": -14.5
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": -12.87,
+            "north_m": -1.81,
+            "up_m": -0.3,
+            "heading_deg": 8.0
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": -7.75,
+            "north_m": -4.57,
+            "up_m": -0.3,
+            "heading_deg": 30.5
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x66ec502f0bddff4b",
+            "east_m": -7.82,
+            "north_m": -10.38,
+            "up_m": -0.3,
+            "heading_deg": 53.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0xa2ba3ccb97f41210",
+            "east_m": -2.25,
+            "north_m": -8.71,
+            "up_m": -0.3,
+            "heading_deg": 75.5
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x6f4a92e77592f563",
+            "east_m": 1.81,
+            "north_m": -12.87,
+            "up_m": -0.3,
+            "heading_deg": 98.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 4.57,
+            "north_m": -7.75,
+            "up_m": -0.3,
+            "heading_deg": 120.5
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": 10.38,
+            "north_m": -7.82,
+            "up_m": -0.3,
+            "heading_deg": 143.0
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": 8.71,
+            "north_m": -2.25,
+            "up_m": -0.3,
+            "heading_deg": 165.5
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0xa2ba3ccb97f41210",
+            "east_m": 5.77,
+            "north_m": -14.28,
+            "up_m": -0.3,
+            "heading_deg": 112.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": 13.91,
+            "north_m": -14.92,
+            "up_m": -0.3,
+            "heading_deg": -47.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": 13.84,
+            "north_m": -6.75,
+            "up_m": -0.3,
+            "heading_deg": 154.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x66ec502f0bddff4b",
+            "east_m": 20.32,
+            "north_m": -1.78,
+            "up_m": -0.3,
+            "heading_deg": -5.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 14.8,
+            "north_m": 4.24,
+            "up_m": -0.3,
+            "heading_deg": -164.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57703b892e19bfb7",
+            "east_m": 16.29,
+            "north_m": 12.28,
+            "up_m": -0.3,
+            "heading_deg": 37.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": 8.16,
+            "north_m": 13.06,
+            "up_m": -0.3,
+            "heading_deg": -122.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x6f4a92e77592f563",
+            "east_m": 3.89,
+            "north_m": 20.03,
+            "up_m": -0.3,
+            "heading_deg": 79.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": -2.67,
+            "north_m": 15.17,
+            "up_m": -0.3,
+            "heading_deg": -80.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": -10.51,
+            "north_m": 17.49,
+            "up_m": -0.3,
+            "heading_deg": 121.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0xa2ba3ccb97f41210",
+            "east_m": -12.14,
+            "north_m": 9.48,
+            "up_m": -0.3,
+            "heading_deg": -38.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": -19.51,
+            "north_m": 5.96,
+            "up_m": -0.3,
+            "heading_deg": 163.0
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": -15.36,
+            "north_m": -1.07,
+            "up_m": -0.3,
+            "heading_deg": 4.0
+          },
+          {
+            "t": 0.0,
+            "does": "park",
+            "model": "0x72373068d9e0599e",
+            "east_m": -20.44,
+            "north_m": -8.13,
+            "up_m": -0.3,
+            "heading_deg": 111.69
+          },
+          {
+            "t": 0.0,
+            "does": "park",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": -18.09,
+            "north_m": -12.52,
+            "up_m": -0.3,
+            "heading_deg": 124.69
+          },
+          {
+            "t": 0.0,
+            "does": "park",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": -14.67,
+            "north_m": -16.4,
+            "up_m": -0.3,
+            "heading_deg": 138.19
+          },
+          {
+            "t": 0.0,
+            "does": "park",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": -10.43,
+            "north_m": -19.37,
+            "up_m": -0.3,
+            "heading_deg": 151.69
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x72373068d9e0599e",
+            "east_m": 76.04,
+            "north_m": 169.11,
+            "up_m": 0.25,
+            "heading_deg": 120.03,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": 85.94,
+            "north_m": 175.53,
+            "up_m": 0.39,
+            "heading_deg": 126.97,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": 94.67,
+            "north_m": 183.34,
+            "up_m": 0.52,
+            "heading_deg": 136.69,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 0.0,
+            "does": "drive",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": 101.62,
+            "north_m": 192.1,
+            "up_m": 0.65,
+            "heading_deg": 164.02,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 22.0,
+            "does": "crash",
+            "model": "0xe083106878133705",
+            "east_m": -393.93,
+            "north_m": 38.96,
+            "up_m": 319.7,
+            "heading_deg": -98.31,
+            "to": {
+              "east_m": -17.92,
+              "north_m": -15.96,
+              "up_m": 0.7
+            },
+            "for_s": 6.0
+          },
+          {
+            "t": 24.0,
+            "does": "drive",
+            "model": "0x096412be222f408b",
+            "east_m": 76.04,
+            "north_m": 169.11,
+            "up_m": 0.25,
+            "heading_deg": 120.03,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 28.0,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 85.94,
+            "north_m": 175.53,
+            "up_m": 0.39,
+            "heading_deg": 126.97,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 32.0,
+            "does": "drive",
+            "model": "0x1226efafee3cce80",
+            "east_m": 94.67,
+            "north_m": 183.34,
+            "up_m": 0.52,
+            "heading_deg": 136.69,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 11.0
+          },
+          {
+            "t": 36.0,
+            "does": "drive",
+            "model": "0xe10ec77986103679",
+            "east_m": 101.62,
+            "north_m": 192.1,
+            "up_m": 0.65,
+            "heading_deg": 164.02,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 11.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "kit-vice-walk",
+      "route": "kit-vice-walk.json",
+      "place": {
+        "x": 1897.63,
+        "y": 1647.88,
+        "z": 5.01
+      },
+      "settle_s": 10.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 2.5,
+          "people": 3.0
+        },
+        "actors": [
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57703b892e19bfb7",
+            "east_m": -5.26,
+            "north_m": 14.73,
+            "up_m": -1.12,
+            "heading_deg": -12.3
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": 3.95,
+            "north_m": 16.28,
+            "up_m": -1.14,
+            "heading_deg": 168.68
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": -3.95,
+            "north_m": 21.26,
+            "up_m": -1.17,
+            "heading_deg": 169.59
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": 5.21,
+            "north_m": 23.1,
+            "up_m": -1.19,
+            "heading_deg": -9.59
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x6f4a92e77592f563",
+            "east_m": -2.84,
+            "north_m": 27.84,
+            "up_m": -1.21,
+            "heading_deg": 171.24
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": 6.27,
+            "north_m": 29.93,
+            "up_m": -1.22,
+            "heading_deg": 171.9
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": -1.9,
+            "north_m": 34.47,
+            "up_m": -1.24,
+            "heading_deg": -7.27
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 7.14,
+            "north_m": 36.8,
+            "up_m": -1.26,
+            "heading_deg": 173.53
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57703b892e19bfb7",
+            "east_m": -1.14,
+            "north_m": 41.11,
+            "up_m": -1.27,
+            "heading_deg": 174.25
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": 7.83,
+            "north_m": 43.69,
+            "up_m": -1.27,
+            "heading_deg": -4.9
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": -0.58,
+            "north_m": 47.76,
+            "up_m": -1.29,
+            "heading_deg": 176.01
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": 8.32,
+            "north_m": 50.61,
+            "up_m": -1.29,
+            "heading_deg": 176.82
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x6f4a92e77592f563",
+            "east_m": -0.21,
+            "north_m": 54.43,
+            "up_m": -1.3,
+            "heading_deg": -2.42
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": 8.61,
+            "north_m": 57.51,
+            "up_m": -1.3,
+            "heading_deg": 178.12
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": 0.01,
+            "north_m": 61.15,
+            "up_m": -1.3,
+            "heading_deg": 178.7
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 8.77,
+            "north_m": 64.38,
+            "up_m": -1.3,
+            "heading_deg": -0.89
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57703b892e19bfb7",
+            "east_m": 0.12,
+            "north_m": 67.91,
+            "up_m": -1.3,
+            "heading_deg": 179.23
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": 8.86,
+            "north_m": 71.2,
+            "up_m": -1.3,
+            "heading_deg": 179.31
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": 0.2,
+            "north_m": 74.7,
+            "up_m": -1.29,
+            "heading_deg": -0.59
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": 8.93,
+            "north_m": 78.0,
+            "up_m": -1.28,
+            "heading_deg": 179.29
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x6f4a92e77592f563",
+            "east_m": 0.28,
+            "north_m": 81.52,
+            "up_m": -1.27,
+            "heading_deg": 179.02
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": 9.05,
+            "north_m": 84.75,
+            "up_m": -1.25,
+            "heading_deg": -1.32
+          },
+          {
+            "t": 0.0,
+            "does": "stand",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": 0.44,
+            "north_m": 88.38,
+            "up_m": -1.23,
+            "heading_deg": 178.16
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 9.26,
+            "north_m": 91.46,
+            "up_m": -1.2,
+            "heading_deg": 177.61
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57703b892e19bfb7",
+            "east_m": 0.73,
+            "north_m": 95.26,
+            "up_m": -1.17,
+            "heading_deg": -2.98
+          },
+          {
+            "t": 0.0,
+            "does": "wander",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": 9.61,
+            "north_m": 98.16,
+            "up_m": -1.14,
+            "heading_deg": 176.41
+          },
+          {
+            "t": 1.0,
+            "does": "drive",
+            "model": "0x72373068d9e0599e",
+            "east_m": -0.2,
+            "north_m": 36.84,
+            "up_m": -1.25,
+            "heading_deg": 173.36,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 3.0,
+            "does": "drive",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": 3.86,
+            "north_m": 51.46,
+            "up_m": -1.29,
+            "heading_deg": -3.06,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 5.0,
+            "does": "drive",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": 1.5,
+            "north_m": 66.49,
+            "up_m": -1.3,
+            "heading_deg": 179.2,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 7.0,
+            "does": "drive",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": 4.48,
+            "north_m": 81.45,
+            "up_m": -1.27,
+            "heading_deg": -0.98,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 9.0,
+            "does": "drive",
+            "model": "0x096412be222f408b",
+            "east_m": 2.21,
+            "north_m": 96.6,
+            "up_m": -1.16,
+            "heading_deg": 176.8,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 11.0,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 6.09,
+            "north_m": 111.4,
+            "up_m": -0.97,
+            "heading_deg": -4.46,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 13.0,
+            "does": "drive",
+            "model": "0x1226efafee3cce80",
+            "east_m": 4.2,
+            "north_m": 126.48,
+            "up_m": -0.74,
+            "heading_deg": 177.71,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 15.0,
+            "does": "drive",
+            "model": "0xe10ec77986103679",
+            "east_m": 7.32,
+            "north_m": 141.37,
+            "up_m": -0.46,
+            "heading_deg": -0.46,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 17.0,
+            "does": "drive",
+            "model": "0x6d2e53bdc0867be1",
+            "east_m": 4.57,
+            "north_m": 156.37,
+            "up_m": -0.21,
+            "heading_deg": 179.91,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 19.0,
+            "does": "drive",
+            "model": "0x81bdc927ee9c8d03",
+            "east_m": 7.36,
+            "north_m": 171.37,
+            "up_m": -0.08,
+            "heading_deg": 0.1,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 9.0
+          },
+          {
+            "t": 27.0,
+            "does": "wander",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": 2.93,
+            "north_m": 130.0,
+            "up_m": -0.67,
+            "heading_deg": 178.28
+          },
+          {
+            "t": 27.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": 11.32,
+            "north_m": 129.75,
+            "up_m": -0.67,
+            "heading_deg": 178.28
+          },
+          {
+            "t": 28.5,
+            "does": "wander",
+            "model": "0x6f4a92e77592f563",
+            "east_m": 3.09,
+            "north_m": 139.18,
+            "up_m": -0.5,
+            "heading_deg": -0.57
+          },
+          {
+            "t": 28.5,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": 11.49,
+            "north_m": 139.1,
+            "up_m": -0.5,
+            "heading_deg": -0.57
+          },
+          {
+            "t": 30.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": 3.16,
+            "north_m": 153.15,
+            "up_m": -0.26,
+            "heading_deg": 179.9
+          },
+          {
+            "t": 30.0,
+            "does": "wander",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": 11.56,
+            "north_m": 153.14,
+            "up_m": -0.26,
+            "heading_deg": 179.9
+          },
+          {
+            "t": 31.5,
+            "does": "wander",
+            "model": "0x57703b892e19bfb7",
+            "east_m": 3.16,
+            "north_m": 171.73,
+            "up_m": -0.07,
+            "heading_deg": 0.11
+          },
+          {
+            "t": 31.5,
+            "does": "wander",
+            "model": "0x359c45c3dc9c9e9c",
+            "east_m": 11.56,
+            "north_m": 171.75,
+            "up_m": -0.07,
+            "heading_deg": 0.11
+          },
+          {
+            "t": 32.0,
+            "does": "drive",
+            "model": "0x096412be222f408b",
+            "east_m": 5.87,
+            "north_m": 214.02,
+            "up_m": -0.54,
+            "heading_deg": 16.57,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 33.0,
+            "does": "wander",
+            "model": "0x7834b50d7ff3a5d5",
+            "east_m": 2.87,
+            "north_m": 193.72,
+            "up_m": -0.15,
+            "heading_deg": -177.57
+          },
+          {
+            "t": 33.0,
+            "does": "wander",
+            "model": "0x2bca866ce8670f3e",
+            "east_m": 11.26,
+            "north_m": 194.08,
+            "up_m": -0.15,
+            "heading_deg": -177.57
+          },
+          {
+            "t": 34.5,
+            "does": "wander",
+            "model": "0x6f4a92e77592f563",
+            "east_m": -0.86,
+            "north_m": 215.75,
+            "up_m": -0.66,
+            "heading_deg": 21.73
+          },
+          {
+            "t": 34.5,
+            "does": "wander",
+            "model": "0x97b7f23250c42101",
+            "east_m": 6.94,
+            "north_m": 218.86,
+            "up_m": -0.66,
+            "heading_deg": 21.73
+          },
+          {
+            "t": 35.0,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": -28.9,
+            "north_m": 244.65,
+            "up_m": -1.9,
+            "heading_deg": 67.34,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 36.0,
+            "does": "wander",
+            "model": "0x1daa0fb76a94fc2c",
+            "east_m": -14.52,
+            "north_m": 231.61,
+            "up_m": -1.48,
+            "heading_deg": -121.79
+          },
+          {
+            "t": 36.0,
+            "does": "wander",
+            "model": "0x57e4f75d5a2b348a",
+            "east_m": -10.1,
+            "north_m": 238.75,
+            "up_m": -1.48,
+            "heading_deg": -121.79
+          },
+          {
+            "t": 38.0,
+            "does": "drive",
+            "model": "0x1226efafee3cce80",
+            "east_m": -62.03,
+            "north_m": 275.29,
+            "up_m": -2.88,
+            "heading_deg": 23.08,
+            "driver": "0x1daa0fb76a94fc2c",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 41.0,
+            "does": "drive",
+            "model": "0xe10ec77986103679",
+            "east_m": -81.71,
+            "north_m": 319.18,
+            "up_m": -3.21,
+            "heading_deg": 29.08,
+            "driver": "0x2bca866ce8670f3e",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 44.0,
+            "does": "drive",
+            "model": "0x6d2e53bdc0867be1",
+            "east_m": -117.23,
+            "north_m": 351.41,
+            "up_m": -2.67,
+            "heading_deg": 53.57,
+            "driver": "0x6f4a92e77592f563",
+            "speed_mps": 12.0
+          },
+          {
+            "t": 47.0,
+            "does": "drive",
+            "model": "0x81bdc927ee9c8d03",
+            "east_m": -144.0,
+            "north_m": 388.98,
+            "up_m": -2.45,
+            "heading_deg": 19.62,
+            "driver": "0x359c45c3dc9c9e9c",
+            "speed_mps": 12.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "kit-finale",
+      "route": "kit-finale.json",
+      "place": {
+        "x": -552.0,
+        "y": 735.0,
+        "z": 2.75
+      },
+      "settle_s": 10.0,
+      "scene": {
+        "invincible": true,
+        "no_wanted": true,
+        "traffic": {
+          "vehicles": 3.0,
+          "people": 3.0
+        },
+        "explosions": [
+          {
+            "t": 4.0,
+            "east_m": -3.51,
+            "north_m": 81.81,
+            "up_m": 0.58,
+            "kind": 0
+          },
+          {
+            "t": 5.5,
+            "east_m": 8.77,
+            "north_m": 71.9,
+            "up_m": 0.52,
+            "kind": 0
+          },
+          {
+            "t": 7.0,
+            "east_m": 2.27,
+            "north_m": 105.57,
+            "up_m": 0.59,
+            "kind": 0
+          },
+          {
+            "t": 8.5,
+            "east_m": 8.63,
+            "north_m": 71.19,
+            "up_m": 0.52,
+            "kind": 0
+          },
+          {
+            "t": 10.0,
+            "east_m": -3.84,
+            "north_m": 81.79,
+            "up_m": 0.58,
+            "kind": 0
+          },
+          {
+            "t": 11.5,
+            "east_m": 18.06,
+            "north_m": 100.86,
+            "up_m": 0.62,
+            "kind": 0
+          },
+          {
+            "t": 13.0,
+            "east_m": 17.3,
+            "north_m": 123.98,
+            "up_m": 0.39,
+            "kind": 0
+          },
+          {
+            "t": 14.0,
+            "east_m": 9.98,
+            "north_m": 98.95,
+            "up_m": 0.64,
+            "kind": 0
+          },
+          {
+            "t": 14.5,
+            "east_m": 12.07,
+            "north_m": 101.08,
+            "up_m": 0.83,
+            "kind": 0
+          },
+          {
+            "t": 14.5,
+            "east_m": 6.19,
+            "north_m": 126.73,
+            "up_m": 0.37,
+            "kind": 0
+          },
+          {
+            "t": 16.0,
+            "east_m": 16.33,
+            "north_m": 128.31,
+            "up_m": 0.35,
+            "kind": 0
+          },
+          {
+            "t": 17.5,
+            "east_m": 5.2,
+            "north_m": 135.95,
+            "up_m": 0.28,
+            "kind": 0
+          },
+          {
+            "t": 19.0,
+            "east_m": 18.45,
+            "north_m": 151.62,
+            "up_m": 0.2,
+            "kind": 0
+          },
+          {
+            "t": 20.5,
+            "east_m": 23.14,
+            "north_m": 152.44,
+            "up_m": 0.18,
+            "kind": 0
+          },
+          {
+            "t": 22.0,
+            "east_m": 34.83,
+            "north_m": 174.21,
+            "up_m": 0.04,
+            "kind": 0
+          },
+          {
+            "t": 23.5,
+            "east_m": 36.46,
+            "north_m": 176.15,
+            "up_m": 0.03,
+            "kind": 0
+          },
+          {
+            "t": 25.0,
+            "east_m": 16.0,
+            "north_m": 171.13,
+            "up_m": 0.11,
+            "kind": 0
+          },
+          {
+            "t": 26.5,
+            "east_m": 24.74,
+            "north_m": 159.73,
+            "up_m": 0.14,
+            "kind": 0
+          },
+          {
+            "t": 28.0,
+            "east_m": 33.61,
+            "north_m": 198.96,
+            "up_m": -0.04,
+            "kind": 0
+          },
+          {
+            "t": 29.5,
+            "east_m": 21.15,
+            "north_m": 180.62,
+            "up_m": 0.05,
+            "kind": 0
+          },
+          {
+            "t": 31.0,
+            "east_m": 54.03,
+            "north_m": 205.59,
+            "up_m": -0.08,
+            "kind": 0
+          },
+          {
+            "t": 32.0,
+            "east_m": 31.62,
+            "north_m": 183.71,
+            "up_m": 0.01,
+            "kind": 0
+          },
+          {
+            "t": 32.5,
+            "east_m": 34.32,
+            "north_m": 184.85,
+            "up_m": 0.2,
+            "kind": 0
+          },
+          {
+            "t": 32.5,
+            "east_m": 42.28,
+            "north_m": 185.16,
+            "up_m": -0.02,
+            "kind": 0
+          },
+          {
+            "t": 34.0,
+            "east_m": 32.81,
+            "north_m": 199.78,
+            "up_m": -0.04,
+            "kind": 0
+          },
+          {
+            "t": 35.5,
+            "east_m": 49.58,
+            "north_m": 198.72,
+            "up_m": -0.06,
+            "kind": 0
+          },
+          {
+            "t": 37.0,
+            "east_m": 43.97,
+            "north_m": 220.92,
+            "up_m": -0.09,
+            "kind": 0
+          },
+          {
+            "t": 38.5,
+            "east_m": 47.89,
+            "north_m": 236.32,
+            "up_m": -0.06,
+            "kind": 0
+          },
+          {
+            "t": 40.0,
+            "east_m": 51.29,
+            "north_m": 253.23,
+            "up_m": 0.05,
+            "kind": 0
+          },
+          {
+            "t": 41.5,
+            "east_m": 51.28,
+            "north_m": 261.12,
+            "up_m": 0.1,
+            "kind": 0
+          },
+          {
+            "t": 43.0,
+            "east_m": 64.93,
+            "north_m": 275.17,
+            "up_m": 0.09,
+            "kind": 0
+          },
+          {
+            "t": 44.5,
+            "east_m": 55.63,
+            "north_m": 268.38,
+            "up_m": 0.11,
+            "kind": 0
+          },
+          {
+            "t": 46.0,
+            "east_m": 66.11,
+            "north_m": 249.17,
+            "up_m": 0.03,
+            "kind": 0
+          },
+          {
+            "t": 47.5,
+            "east_m": 52.66,
+            "north_m": 259.86,
+            "up_m": 0.09,
+            "kind": 0
+          },
+          {
+            "t": 49.0,
+            "east_m": 54.29,
+            "north_m": 283.41,
+            "up_m": 0.0,
+            "kind": 0
+          },
+          {
+            "t": 50.5,
+            "east_m": 53.97,
+            "north_m": 300.74,
+            "up_m": -0.35,
+            "kind": 0
+          },
+          {
+            "t": 52.0,
+            "east_m": 65.32,
+            "north_m": 315.54,
+            "up_m": -0.61,
+            "kind": 0
+          },
+          {
+            "t": 53.5,
+            "east_m": 49.16,
+            "north_m": 314.64,
+            "up_m": -0.65,
+            "kind": 0
+          },
+          {
+            "t": 55.0,
+            "east_m": 65.09,
+            "north_m": 316.8,
+            "up_m": -0.63,
+            "kind": 0
+          },
+          {
+            "t": 56.5,
+            "east_m": 45.13,
+            "north_m": 330.79,
+            "up_m": -0.81,
+            "kind": 0
+          },
+          {
+            "t": 58.0,
+            "east_m": 28.51,
+            "north_m": 363.59,
+            "up_m": -1.02,
+            "kind": 0
+          }
+        ],
+        "actors": [
+          {
+            "t": 0.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": -2.99,
+            "north_m": 31.29,
+            "up_m": -0.7,
+            "heading_deg": -7.22
+          },
+          {
+            "t": 0.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 4.25,
+            "north_m": 48.62,
+            "up_m": -0.51,
+            "heading_deg": 176.01
+          },
+          {
+            "t": 0.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 2.66,
+            "north_m": 30.57,
+            "up_m": -0.7,
+            "heading_deg": -7.22
+          },
+          {
+            "t": 0.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": -0.44,
+            "north_m": 48.95,
+            "up_m": -0.51,
+            "heading_deg": 176.01
+          },
+          {
+            "t": 0.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": -2.22,
+            "north_m": 29.36,
+            "up_m": -0.72,
+            "heading_deg": -6.78
+          },
+          {
+            "t": 0.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 5.37,
+            "north_m": 50.35,
+            "up_m": -0.49,
+            "heading_deg": 176.09
+          },
+          {
+            "t": 0.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 1.95,
+            "north_m": 28.86,
+            "up_m": -0.72,
+            "heading_deg": -6.78
+          },
+          {
+            "t": 0.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": -0.82,
+            "north_m": 50.78,
+            "up_m": -0.49,
+            "heading_deg": 176.09
+          },
+          {
+            "t": 0.0,
+            "does": "park",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 2.38,
+            "north_m": 24.66,
+            "up_m": -0.77,
+            "heading_deg": -55.31
+          },
+          {
+            "t": 0.0,
+            "does": "park",
+            "model": "0x1226efafee3cce80",
+            "east_m": -0.44,
+            "north_m": 54.95,
+            "up_m": -0.45,
+            "heading_deg": 51.32
+          },
+          {
+            "t": 6.0,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 9.82,
+            "north_m": 129.87,
+            "up_m": -0.47,
+            "heading_deg": 178.51,
+            "driver": "0x7bf0a84891a9a1cd",
+            "speed_mps": 14.0
+          },
+          {
+            "t": 9.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 1.66,
+            "north_m": 76.03,
+            "up_m": -0.25,
+            "heading_deg": -7.64
+          },
+          {
+            "t": 9.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 10.65,
+            "north_m": 92.47,
+            "up_m": -0.17,
+            "heading_deg": 163.09
+          },
+          {
+            "t": 9.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 7.31,
+            "north_m": 75.27,
+            "up_m": -0.25,
+            "heading_deg": -7.64
+          },
+          {
+            "t": 9.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 6.16,
+            "north_m": 93.84,
+            "up_m": -0.17,
+            "heading_deg": 163.09
+          },
+          {
+            "t": 9.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 0.93,
+            "north_m": 74.27,
+            "up_m": -0.27,
+            "heading_deg": -6.92
+          },
+          {
+            "t": 9.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 10.7,
+            "north_m": 94.32,
+            "up_m": -0.16,
+            "heading_deg": 162.55
+          },
+          {
+            "t": 9.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 6.59,
+            "north_m": 73.59,
+            "up_m": -0.27,
+            "heading_deg": -6.92
+          },
+          {
+            "t": 9.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 6.21,
+            "north_m": 95.73,
+            "up_m": -0.16,
+            "heading_deg": 162.55
+          },
+          {
+            "t": 9.0,
+            "does": "park",
+            "model": "0xe10ec77986103679",
+            "east_m": 6.57,
+            "north_m": 69.45,
+            "up_m": -0.31,
+            "heading_deg": -55.23
+          },
+          {
+            "t": 9.0,
+            "does": "park",
+            "model": "0x72373068d9e0599e",
+            "east_m": 7.09,
+            "north_m": 99.78,
+            "up_m": -0.16,
+            "heading_deg": 38.84
+          },
+          {
+            "t": 12.0,
+            "does": "crash",
+            "model": "0x72373068d9e0599e",
+            "east_m": 12.16,
+            "north_m": 134.81,
+            "up_m": -0.51,
+            "heading_deg": 176.52,
+            "to": {
+              "east_m": 9.98,
+              "north_m": 98.95,
+              "up_m": -0.16
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 15.0,
+            "does": "drive",
+            "model": "0x1226efafee3cce80",
+            "east_m": 21.47,
+            "north_m": 173.73,
+            "up_m": -0.72,
+            "heading_deg": 145.11,
+            "driver": "0x197266ab6312a9b4",
+            "speed_mps": 14.0
+          },
+          {
+            "t": 18.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 9.66,
+            "north_m": 119.88,
+            "up_m": -0.37,
+            "heading_deg": -1.78
+          },
+          {
+            "t": 18.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 15.37,
+            "north_m": 137.65,
+            "up_m": -0.53,
+            "heading_deg": 177.21
+          },
+          {
+            "t": 18.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 13.86,
+            "north_m": 119.75,
+            "up_m": -0.37,
+            "heading_deg": -1.78
+          },
+          {
+            "t": 18.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 9.18,
+            "north_m": 137.95,
+            "up_m": -0.53,
+            "heading_deg": 177.21
+          },
+          {
+            "t": 18.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 9.1,
+            "north_m": 118.11,
+            "up_m": -0.35,
+            "heading_deg": -2.04
+          },
+          {
+            "t": 18.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 14.97,
+            "north_m": 139.45,
+            "up_m": -0.54,
+            "heading_deg": 176.61
+          },
+          {
+            "t": 18.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 14.8,
+            "north_m": 117.9,
+            "up_m": -0.35,
+            "heading_deg": -2.04
+          },
+          {
+            "t": 18.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 10.28,
+            "north_m": 139.73,
+            "up_m": -0.54,
+            "heading_deg": 176.61
+          },
+          {
+            "t": 18.0,
+            "does": "park",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": 14.52,
+            "north_m": 113.67,
+            "up_m": -0.3,
+            "heading_deg": -52.71
+          },
+          {
+            "t": 18.0,
+            "does": "park",
+            "model": "0x8db3b5e206eaca67",
+            "east_m": 9.7,
+            "north_m": 144.07,
+            "up_m": -0.56,
+            "heading_deg": 49.55
+          },
+          {
+            "t": 24.0,
+            "does": "drive",
+            "model": "0xe10ec77986103679",
+            "east_m": 45.49,
+            "north_m": 211.17,
+            "up_m": -0.88,
+            "heading_deg": 155.69,
+            "driver": "0x7bf0a84891a9a1cd",
+            "speed_mps": 14.0
+          },
+          {
+            "t": 27.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 15.3,
+            "north_m": 165.35,
+            "up_m": -0.66,
+            "heading_deg": -26.92
+          },
+          {
+            "t": 27.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 29.7,
+            "north_m": 177.65,
+            "up_m": -0.76,
+            "heading_deg": 143.06
+          },
+          {
+            "t": 27.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 20.39,
+            "north_m": 162.77,
+            "up_m": -0.66,
+            "heading_deg": -26.92
+          },
+          {
+            "t": 27.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 25.95,
+            "north_m": 180.47,
+            "up_m": -0.76,
+            "heading_deg": 143.06
+          },
+          {
+            "t": 27.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 15.34,
+            "north_m": 163.22,
+            "up_m": -0.65,
+            "heading_deg": -24.71
+          },
+          {
+            "t": 27.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 31.58,
+            "north_m": 178.48,
+            "up_m": -0.76,
+            "heading_deg": 143.04
+          },
+          {
+            "t": 27.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 19.15,
+            "north_m": 161.46,
+            "up_m": -0.65,
+            "heading_deg": -24.71
+          },
+          {
+            "t": 27.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 26.63,
+            "north_m": 182.21,
+            "up_m": -0.76,
+            "heading_deg": 143.04
+          },
+          {
+            "t": 27.0,
+            "does": "park",
+            "model": "0x3e06c57806fdecd2",
+            "east_m": 18.52,
+            "north_m": 157.43,
+            "up_m": -0.63,
+            "heading_deg": -69.76
+          },
+          {
+            "t": 27.0,
+            "does": "park",
+            "model": "0x096412be222f408b",
+            "east_m": 29.21,
+            "north_m": 185.49,
+            "up_m": -0.79,
+            "heading_deg": 18.53
+          },
+          {
+            "t": 30.0,
+            "does": "crash",
+            "model": "0x334a71c4c0f2e29e",
+            "east_m": 49.46,
+            "north_m": 214.86,
+            "up_m": -0.89,
+            "heading_deg": 150.21,
+            "to": {
+              "east_m": 31.62,
+              "north_m": 183.71,
+              "up_m": -0.79
+            },
+            "for_s": 2.0
+          },
+          {
+            "t": 33.0,
+            "does": "drive",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 56.77,
+            "north_m": 253.78,
+            "up_m": -0.74,
+            "heading_deg": 174.47,
+            "driver": "0x197266ab6312a9b4",
+            "speed_mps": 14.0
+          },
+          {
+            "t": 36.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 40.76,
+            "north_m": 202.57,
+            "up_m": -0.86,
+            "heading_deg": -28.8
+          },
+          {
+            "t": 36.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 52.99,
+            "north_m": 216.72,
+            "up_m": -0.89,
+            "heading_deg": 158.98
+          },
+          {
+            "t": 36.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 45.75,
+            "north_m": 199.82,
+            "up_m": -0.86,
+            "heading_deg": -28.8
+          },
+          {
+            "t": 36.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 48.6,
+            "north_m": 218.4,
+            "up_m": -0.89,
+            "heading_deg": 158.98
+          },
+          {
+            "t": 36.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 39.45,
+            "north_m": 201.27,
+            "up_m": -0.86,
+            "heading_deg": -29.43
+          },
+          {
+            "t": 36.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 53.16,
+            "north_m": 218.61,
+            "up_m": -0.89,
+            "heading_deg": 159.87
+          },
+          {
+            "t": 36.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 44.42,
+            "north_m": 198.47,
+            "up_m": -0.86,
+            "heading_deg": -29.43
+          },
+          {
+            "t": 36.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 48.75,
+            "north_m": 220.23,
+            "up_m": -0.89,
+            "heading_deg": 159.87
+          },
+          {
+            "t": 36.0,
+            "does": "park",
+            "model": "0xac66da55bed1eb5f",
+            "east_m": 42.6,
+            "north_m": 194.57,
+            "up_m": -0.84,
+            "heading_deg": -81.2
+          },
+          {
+            "t": 36.0,
+            "does": "park",
+            "model": "0x1226efafee3cce80",
+            "east_m": 49.74,
+            "north_m": 224.25,
+            "up_m": -0.89,
+            "heading_deg": 36.62
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 56.67,
+            "north_m": 251.81,
+            "up_m": -0.76,
+            "heading_deg": -6.28
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 62.92,
+            "north_m": 269.47,
+            "up_m": -0.69,
+            "heading_deg": 178.73
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 60.85,
+            "north_m": 251.35,
+            "up_m": -0.76,
+            "heading_deg": -6.28
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 56.72,
+            "north_m": 269.61,
+            "up_m": -0.69,
+            "heading_deg": 178.73
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0x760b47539ccb62ef",
+            "east_m": 55.96,
+            "north_m": 250.1,
+            "up_m": -0.77,
+            "heading_deg": -6.96
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x197266ab6312a9b4",
+            "east_m": 62.45,
+            "north_m": 271.3,
+            "up_m": -0.7,
+            "heading_deg": 179.04
+          },
+          {
+            "t": 45.0,
+            "does": "gang_a",
+            "model": "0xf409f72cee49ede6",
+            "east_m": 61.62,
+            "north_m": 249.41,
+            "up_m": -0.77,
+            "heading_deg": -6.96
+          },
+          {
+            "t": 45.0,
+            "does": "gang_b",
+            "model": "0x7bf0a84891a9a1cd",
+            "east_m": 57.75,
+            "north_m": 271.37,
+            "up_m": -0.7,
+            "heading_deg": 179.04
+          },
+          {
+            "t": 45.0,
+            "does": "park",
+            "model": "0xe10ec77986103679",
+            "east_m": 60.94,
+            "north_m": 245.18,
+            "up_m": -0.8,
+            "heading_deg": -58.69
+          },
+          {
+            "t": 45.0,
+            "does": "park",
+            "model": "0x72373068d9e0599e",
+            "east_m": 56.9,
+            "north_m": 275.56,
+            "up_m": -0.71,
+            "heading_deg": 54.65
+          }
+        ]
+      }
+    }
+  ]
+}

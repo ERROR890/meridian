@@ -24,11 +24,12 @@ use crate::log::Log;
 use crate::ready::{State, Waiting};
 use crate::route::{ClockChangeParam, Light, Route, Sample};
 use crate::shared::{
-    ExplosionParam, MAGIC, MODE_RECORD, MODE_ROUTE, MODE_TRACK, Shared, StartParams, ZoneParams,
+    ActorParam, ExplosionParam, MAGIC, MODE_RECORD, MODE_ROUTE, MODE_TRACK, Shared, StartParams,
+    WeatherChangeParam, ZoneParams,
     fault, start_answer,
 };
 use crate::title::weather_text;
-use crate::track::{Track, Traffic, Zone};
+use crate::track::{Track, Traffic, WeatherChange, Zone};
 
 /// The DLL's own limits add up to 20 s, and its `stop` gives up after 30 s.
 const STOP_ANSWER: Duration = Duration::from_secs(35);
@@ -551,7 +552,7 @@ impl Run<'_> {
         let answer = self.game.call_dll("stop", &dll, stop, &[], STOP_ANSWER);
         let bits = self.good(answer)?;
         if bits != 0 {
-            let mut why = self.fault_text(bits, self.job.task.light());
+            let mut why = self.fault_text(bits, self.job.task.light(), &[]);
             // What ended the flight before that is told nowhere else.
             if let Err(Stop::Failed(first)) = begun {
                 why += &format!("; before that: {first}");
@@ -575,7 +576,7 @@ impl Run<'_> {
 
     /// The DLL's fault bits in words; for an unknown weather also the ones
     /// that the title has.
-    fn fault_text(&self, bits: u32, light: Option<&Light>) -> String {
+    fn fault_text(&self, bits: u32, light: Option<&Light>, changes: &[WeatherChange]) -> String {
         let mut text = format!("the DLL reports: {}", fault::names(bits));
         if bits & fault::NO_SUCH_WEATHER != 0
             && let Some(light) = light
@@ -586,10 +587,16 @@ impl Run<'_> {
             };
             if let Some(weathers) = weathers {
                 let has: Vec<String> = weathers.iter().map(|w| weather_text(*w)).collect();
+                // The DLL does not say which one it is.
+                let also: Vec<String> = changes
+                    .iter()
+                    .map(|c| format!(" or {}", weather_text(c.weather_hash)))
+                    .collect();
                 text += &format!(
-                    ", {} ({:#010x}); it has: {}",
+                    ", {} ({:#010x}){}; it has: {}",
                     light.weather,
                     light.weather_hash,
+                    also.concat(),
                     if has.is_empty() { "none that can be read".into() } else { has.join(", ") }
                 );
             }
@@ -768,7 +775,8 @@ impl Run<'_> {
                 self.game.call_dll("begin_zone", dll, begin_zone, &zp, Duration::from_secs(15));
             let bits = self.good(answer)?;
             if bits != 0 {
-                let why = self.fault_text(bits, Some(&zone.route.light));
+                let why =
+                    self.fault_text(bits, Some(&zone.route.light), &zone.scene.weather_changes);
                 self.zone_failures.push((idx, why));
                 break;
             }
@@ -787,7 +795,8 @@ impl Run<'_> {
             let answer = self.game.call_dll("end_zone", dll, end_zone, &[], STOP_ANSWER);
             let bits = self.good(answer)?;
             if bits != 0 {
-                let why = self.fault_text(bits, Some(&zone.route.light));
+                let why =
+                    self.fault_text(bits, Some(&zone.route.light), &zone.scene.weather_changes);
                 self.zone_failures.push((idx, why));
                 break;
             }
@@ -938,6 +947,8 @@ pub(super) fn zone_asked(zone: &Zone, timing: Timing) -> Asked {
         clock_changes: zone.route.clock_changes.clone(),
         place: zone.place.map(|p| p.array()),
         explosions: zone.explosions(),
+        weather_changes: zone.scene.weather_changes.clone(),
+        actors: zone.actors(),
     }
 }
 
@@ -999,17 +1010,18 @@ pub fn params(
     Ok([head, tail, cc_bytes].concat())
 }
 
-/// The `ZoneParams` with samples, clock changes and explosions behind them, as
-/// bytes.
+/// The `ZoneParams` with samples, clock changes, explosions, weather changes
+/// and actors behind them, as bytes.
 pub fn zone_params(zone_index: u32, zone: &Zone) -> Vec<u8> {
     let route = &zone.route;
     let samples = route.path.samples();
     let cc: Vec<ClockChangeParam> = route.clock_changes.iter().map(|c| c.param()).collect();
-    let (has_traffic, traffic_factor) = match zone.scene.traffic {
-        Traffic::Natural => (0, 0.0),
-        Traffic::Factor(f) => (1, f),
+    let (has_traffic, traffic_factor, people_factor) = match zone.scene.traffic {
+        Traffic::Natural => (0, 0.0, 0.0),
+        Traffic::Factor { vehicles, people } => (1, vehicles, people),
     };
     let blasts = zone.explosions();
+    let (weathers, actors) = (zone.weather_changes(), zone.actors());
     let p = ZoneParams {
         magic: MAGIC,
         size: size_of::<ZoneParams>() as u32,
@@ -1028,23 +1040,22 @@ pub fn zone_params(zone_index: u32, zone: &Zone) -> Vec<u8> {
         has_traffic,
         probe_ground: if zone.scene.map_ground { 2 } else { u32::from(zone.scene.probe_ground) },
         traffic_factor,
+        people_factor,
         explosions: blasts.len() as u32,
+        weather_changes: weathers.len() as u32,
+        actors: actors.len() as u32,
         unused: 0,
     };
-    // SAFETY: plain `#[repr(C)]` numbers without uninitialized gaps.
-    let (head, tail, cc_bytes, blast_bytes) = unsafe {
-        (
-            std::slice::from_raw_parts((&raw const p).cast::<u8>(), size_of::<ZoneParams>()),
-            std::slice::from_raw_parts(samples.as_ptr().cast::<u8>(), size_of_val(samples)),
-            std::slice::from_raw_parts(cc.as_ptr().cast::<u8>(), size_of_val(cc.as_slice())),
-            std::slice::from_raw_parts(
-                blasts.as_ptr().cast::<u8>(),
-                size_of_val(blasts.as_slice()),
-            ),
-        )
-    };
+    /// The bytes of plain `#[repr(C)]` numbers without uninitialized gaps.
+    fn bytes<T>(of: &[T]) -> &[u8] {
+        // SAFETY: only used below, with such numbers.
+        unsafe { std::slice::from_raw_parts(of.as_ptr().cast::<u8>(), size_of_val(of)) }
+    }
     const { assert!(size_of::<ZoneParams>().is_multiple_of(align_of::<Sample>())) };
     const { assert!(size_of::<Sample>().is_multiple_of(align_of::<ExplosionParam>())) };
     const { assert!(size_of::<ClockChangeParam>().is_multiple_of(align_of::<ExplosionParam>())) };
-    [head, tail, cc_bytes, blast_bytes].concat()
+    const { assert!(size_of::<ExplosionParam>().is_multiple_of(align_of::<ActorParam>())) };
+    const { assert!(size_of::<WeatherChangeParam>().is_multiple_of(align_of::<ActorParam>())) };
+    let head = bytes(std::slice::from_ref(&p));
+    [head, bytes(samples), bytes(&cc), bytes(&blasts), bytes(&weathers), bytes(&actors)].concat()
 }
