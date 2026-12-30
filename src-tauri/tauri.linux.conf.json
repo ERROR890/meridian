@@ -9,6 +9,9 @@
       "appimage": {
         "files": {
           "/usr/share/doc/meridian/LICENSE": "../LICENSE",
+          "/usr/share/doc/meridian/CREDITS.md": "../CREDITS.md",
+          "/usr/share/doc/meridian/OFL-Inter.txt": "../crates/meridian-egui/fonts/OFL-Inter.txt",
+          "/usr/share/doc/meridian/OFL-JetBrainsMono.txt": "../crates/meridian-egui/fonts/OFL-JetBrainsMono.txt",
           "/usr/bin/runner": "../runner-bundle"
         }
       }

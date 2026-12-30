@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 ERROR890. Parts adapted from https://github.com/DatUub/activity-workbench,
+// Copyright (C) 2026 DatUub, GPL-3.0-or-later. Changed since 2026-12-21; CREDITS.md says what.
 //! Build-family detection and environment isolation helpers.
 //!
 //! Families group builds that share an environment variable prefix. Unknown

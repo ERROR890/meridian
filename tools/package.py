@@ -40,6 +40,9 @@ RUNNER_BUILD = RUNNER / "target" / "release"
 RUNNER_PROGRAMS = ("meridian-runner.exe", "runner_camera.dll")
 # The runner refuses this track: its scene (riots, gang war, attackers) has no safe way in the game yet.
 UNSHIPPED_ROUTES = ("meridian-riot.json", "riot-shootout.json")
+# The licenses of the program and of the fonts in it, and whose work it has.
+NOTICES = [REPO / "LICENSE", REPO / "CREDITS.md",
+           *(REPO / "crates" / "meridian-egui" / "fonts" / name for name in ("OFL-Inter.txt", "OFL-JetBrainsMono.txt"))]
 RUNNER_NOTICES = ("LICENSE", "CREDITS.md", "SOURCES.md")
 
 
@@ -89,7 +92,7 @@ Meridian {version} with later changes, commit {commit} of https://github.com/ERR
 The app still shows v{version}.
 Bench rules: {rules}. Don't rank its results together with results from other rules.
 
-Meridian: GPL-3.0-only, see LICENSE and runner/CREDITS.md.
+Meridian: GPL-3.0-only, see LICENSE, CREDITS.md and runner/CREDITS.md.
 """
 
 
@@ -102,7 +105,7 @@ def program_files(exe, top, old_name=False):
     if old_name:
         entries.append((exe, f"{top}/Dora-Bench.exe"))
     entries += [(exe.with_name(tool), f"{top}/{tool}") for tool in TOOLS]
-    entries.append((REPO / "LICENSE", f"{top}/LICENSE"))
+    entries += [(path, f"{top}/{path.name}") for path in NOTICES]
     entries += [(RUNNER_BUILD / name, f"{top}/runner/{name}") for name in RUNNER_PROGRAMS]
     entries += [(RUNNER / name, f"{top}/runner/{name}") for name in RUNNER_NOTICES]
     entries += [(path, f"{top}/runner/{path.relative_to(RUNNER).as_posix()}")

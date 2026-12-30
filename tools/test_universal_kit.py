@@ -490,6 +490,17 @@ class Package(Folder):
         changed = [name for name in folder if packed[name] != folder[name]]
         self.assertEqual(changed, [], "run: python tools/package.py kit")
 
+    def test_each_download_says_whose_work_it_has(self):
+        files = {name: path for path, name in package.program_files(self.dir / "meridian-egui.exe", "Meridian")}
+        for name in ("LICENSE", "CREDITS.md", "OFL-Inter.txt", "OFL-JetBrainsMono.txt", "runner/CREDITS.md"):
+            self.assertTrue(files[f"Meridian/{name}"].is_file(), name)
+        linux = (REPO / "src-tauri" / "tauri.linux.conf.json").read_text("utf-8")
+        for name in ("LICENSE", "CREDITS.md", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"):
+            self.assertIn(f"/usr/share/doc/meridian/{name}", linux)
+        link = "https://github.com/DatUub/activity-workbench"
+        for file in ("CREDITS.md", "README.md", *(f"src-tauri/src/{name}.rs" for name in ("preflight", "freecam", "audit", "family"))):
+            self.assertIn(link, (REPO / file).read_text("utf-8"), file)
+
     def test_what_a_run_left_in_the_kit_is_not_packed(self):
         kit = self.dir / "assets" / "activity-kit"
         for name in ("Start-Bench.ps1", "new.ps1", ".gitignore", "results/a-ss/fair.json", "zips/a-ss.zip"):

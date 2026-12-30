@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ERROR890/meridian/releases/latest">Download</a> │ <a href="#quick-start">Getting Started</a> │ <a href="docs/">Documentation</a> │ <a href="docs/INTEGRITY.md">Benchmark Integrity</a> │ <a href="CONTRIBUTING.md">Contributing</a> │ <a href="SUPPORT.md">Support</a> │ <a href="runner/CREDITS.md">Credits</a>
+  <a href="https://github.com/ERROR890/meridian/releases/latest">Download</a> │ <a href="#quick-start">Getting Started</a> │ <a href="docs/">Documentation</a> │ <a href="docs/INTEGRITY.md">Benchmark Integrity</a> │ <a href="CONTRIBUTING.md">Contributing</a> │ <a href="SUPPORT.md">Support</a> │ <a href="CREDITS.md">Credits</a>
 </p>
 
 **Uniform benchmarking & parity verification.**
@@ -394,11 +394,13 @@ Do not change `latest.json` on that branch. v0.2.0-rc3, v0.2.0-rc3a and v0.3.0-b
 
 Copyright (C) 2026 ERROR890
 
+Parts adapted from [Activity Workbench](https://github.com/DatUub/activity-workbench): Copyright (C) 2026 DatUub
+
 Meridian is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 only (`GPL-3.0-only`). It is distributed without any warranty. See [LICENSE](LICENSE) for the full text.
 
-**ScikuVRC** created the original [LUNA Benchmark Studio](https://github.com/ScikuVRC/luna-benchmark-studio). Meridian, called Dora Bench until v0.2.0-rc3a, grew out of that app; its code here is our own.
+**ScikuVRC** created the original [LUNA Benchmark Studio](https://github.com/ScikuVRC/luna-benchmark-studio). Meridian, called Dora Bench until v0.2.0-rc3a, grew out of that app. Parts of the checks before a run, of the log audit, of the freecam settings and of the list of build families are adapted from [DatUub/activity-workbench](https://github.com/DatUub/activity-workbench) (GPL-3.0-or-later). [CREDITS.md](CREDITS.md) says which.
 
-The flight program `meridian-runner` is our own. Its script hook, its camera and its addresses in the game build on QFV and VIctory (GPL-3.0-or-later), steenax and sandbar (GPL-3.0), and on the names of the game's script functions in the NativeDB of [ScriptHook VI](https://github.com/modpapi/scripthook-vi) (CC BY 4.0). [runner/CREDITS.md](runner/CREDITS.md) names everyone, and [runner/SOURCES.md](runner/SOURCES.md) says what comes from where. The camera paths of `meridian-city` are by ERROR890 and BZRK.
+The flight program `meridian-runner` is our own. Its script hook, its camera and its addresses in the game build on QFV and VIctory (GPL-3.0-or-later), steenax and sandbar (GPL-3.0), and on the names of the game's script functions in the NativeDB of [ScriptHookVI](https://github.com/nanoeray/ScriptHookVI) (CC BY 4.0). [runner/CREDITS.md](runner/CREDITS.md) names everyone, and [runner/SOURCES.md](runner/SOURCES.md) says what comes from where. The camera paths of `meridian-city` are by ERROR890 and BZRK.
 
 Meridian v0.2 and v0.3 used a port of VIrage by The VIrage Team (GPL-3.0-or-later). Meridian v0.4.0 introduced our native flight runner. See [Legacy flights](docs/legacy-flights.md) for retired releases, historical source and guidance on comparing results.
 

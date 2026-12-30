@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 ERROR890. Parts adapted from https://github.com/DatUub/activity-workbench,
+// Copyright (C) 2026 DatUub, GPL-3.0-or-later. Changed since 2026-12-21; CREDITS.md says what.
 //! Check a benchmark run's game logs for proof of a fair run (Gate Rubric v3).
 //!
 //! The audit builds a gate receipt: G1 pipeline compilation (G1a waits,

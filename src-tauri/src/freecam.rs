@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 ERROR890. Parts adapted from https://github.com/DatUub/activity-workbench,
+// Copyright (C) 2026 DatUub, GPL-3.0-or-later. Changed since 2026-12-21; CREDITS.md says what.
+
 // Freecam flight support for Meridian: build the parity environment for a
 // flyover run, guard the cache wipe, and read the run folder back. This
 // module never starts a process.
