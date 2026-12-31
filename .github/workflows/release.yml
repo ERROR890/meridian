@@ -36,9 +36,12 @@ jobs:
 
       - name: Resolve tag and verify version
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { $env:GITHUB_REF_NAME }
+          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_TAG } else { $env:GITHUB_REF_NAME }
           if ($tag -notmatch '^v(\d+\.\d+\.\d+(?:\.\d+|-[0-9A-Za-z.-]+)?)$') {
             throw "Tag '$tag' is not a valid release tag (expected vX.Y.Z, vX.Y.Z.N or vX.Y.Z-prerelease)."
           }
@@ -115,7 +118,7 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File tools/prepare-signer.ps1
 
-      - name: Sign update ZIP and verify signature
+      - name: Sign update ZIP
         shell: pwsh
         env:
           TAURI_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -125,6 +128,12 @@ jobs:
           $zip = "out\Meridian-$env:VERSION-update-win-x64.zip"
           & node tools\signer\node_modules\@tauri-apps\cli\tauri.js signer sign -v $zip
           if ($LASTEXITCODE -ne 0) { throw "Signing failed with exit code $LASTEXITCODE." }
+
+      - name: Verify update ZIP signature
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "out\Meridian-$env:VERSION-update-win-x64.zip"
           cargo run --locked --manifest-path src-tauri/Cargo.toml --example verify_update -- $zip
           if ($LASTEXITCODE -ne 0) { throw "Signature verification failed with exit code $LASTEXITCODE." }
 

@@ -1020,13 +1020,19 @@ mod tests {
     fn deelevated_restricted_token_strips_elevation_and_quotes_args() {
         let token = deelevate::deelevated_restricted_token().expect("LUA restricted token");
         assert!(!deelevate::token_is_elevated(token.as_raw_handle()), "restricted token must not be elevated");
+        let rid = deelevate::token_integrity_rid(token.as_raw_handle()).expect("token integrity RID");
+        assert_eq!(rid, 0x2000, "restricted token must have Medium integrity level (S-1-16-8192)");
 
-        let cmd = deelevate::windows_command_line(
+        let cmd = deelevate::try_windows_command_line(
             Path::new(r"D:\Builds\My Game\game.exe"),
             &["--flag".into(), "with space".into(), r#"quote"and\"#.into()],
-        );
+        )
+        .expect("valid command line");
         let text = String::from_utf16_lossy(&cmd[..cmd.len() - 1]);
         assert_eq!(text, r#""D:\Builds\My Game\game.exe" --flag "with space" "quote\"and\\""#);
+
+        assert!(deelevate::try_windows_command_line(Path::new("game\0.exe"), &[]).is_err());
+        assert!(deelevate::try_windows_command_line(Path::new("game.exe"), &["a\0b".into()]).is_err());
     }
 }
 
@@ -1043,13 +1049,29 @@ mod deelevate {
     const TOKEN_DUPLICATE: u32 = 0x0002;
     const TOKEN_QUERY: u32 = 0x0008;
     const TOKEN_ADJUST_DEFAULT: u32 = 0x0080;
+    const TOKEN_USER_CLASS: u32 = 1;
+    const TOKEN_OWNER_CLASS: u32 = 4;
+    const TOKEN_DEFAULT_DACL_CLASS: u32 = 6;
     const TOKEN_ELEVATION_CLASS: u32 = 20;
     const TOKEN_INTEGRITY_LEVEL_CLASS: u32 = 25;
     const LUA_TOKEN: u32 = 0x0004;
     const SE_GROUP_INTEGRITY: u32 = 0x0000_0020;
+    const SDDL_REVISION_1: u32 = 1;
+    const SE_WINDOW_OBJECT: i32 = 7;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+    const GRANT_ACCESS: i32 = 1;
+    const NO_INHERITANCE: u32 = 0;
+    const NO_MULTIPLE_TRUSTEE: i32 = 0;
+    const TRUSTEE_IS_SID: i32 = 0;
+    const TRUSTEE_IS_UNKNOWN: i32 = 0;
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const WINSTA_ALL_ACCESS: u32 = 0x037F;
+    const DESKTOP_ALL_NON_ADMIN: u32 = 0x01FF;
     const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
     const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+    const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
+    const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
 
     #[repr(C)]
     struct SidAndAttributes {
@@ -1058,8 +1080,40 @@ mod deelevate {
     }
 
     #[repr(C)]
+    struct TokenUser {
+        user: SidAndAttributes,
+    }
+
+    #[repr(C)]
+    struct TokenOwner {
+        owner: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct TokenDefaultDacl {
+        default_dacl: *mut c_void,
+    }
+
+    #[repr(C)]
     struct TokenMandatoryLabel {
         label: SidAndAttributes,
+    }
+
+    #[repr(C)]
+    struct TrusteeW {
+        p_multiple_trustee: *mut TrusteeW,
+        multiple_trustee_operation: i32,
+        trustee_form: i32,
+        trustee_type: i32,
+        ptstr_name: *mut u16,
+    }
+
+    #[repr(C)]
+    struct ExplicitAccessW {
+        grf_access_permissions: u32,
+        grf_access_mode: i32,
+        grf_inheritance: u32,
+        trustee: TrusteeW,
     }
 
     #[repr(C)]
@@ -1085,11 +1139,79 @@ mod deelevate {
     }
 
     #[repr(C)]
+    struct StartupInfoExW {
+        startup_info: StartupInfoW,
+        attribute_list: *mut c_void,
+    }
+
+    #[repr(C)]
     struct ProcessInformation {
         process: HANDLE,
         thread: HANDLE,
         process_id: u32,
         thread_id: u32,
+    }
+
+    struct ProcThreadAttrList {
+        buf: Vec<usize>,
+        initialized: bool,
+    }
+
+    impl ProcThreadAttrList {
+        fn with_handles(handles: &mut [HANDLE]) -> Result<Self, String> {
+            let mut size: usize = 0;
+            // SAFETY: first call queries the required buffer size.
+            unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &raw mut size) };
+            if size == 0 {
+                return Err(last_error("sizing proc thread attribute list"));
+            }
+            let mut buf = vec![0usize; size.div_ceil(size_of::<usize>())];
+            // SAFETY: buf is pointer-aligned and at least `size` bytes.
+            if unsafe { InitializeProcThreadAttributeList(buf.as_mut_ptr().cast(), 1, 0, &raw mut size) } == 0 {
+                return Err(last_error("initializing proc thread attribute list"));
+            }
+            let mut list = Self { buf, initialized: true };
+            // SAFETY: `handles` slice lives at least until CreateProcessAsUserW completes.
+            if unsafe {
+                UpdateProcThreadAttribute(
+                    list.as_mut_ptr(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    handles.as_mut_ptr().cast(),
+                    std::mem::size_of_val(handles),
+                    null_mut(),
+                    null(),
+                )
+            } == 0
+            {
+                return Err(last_error("updating PROC_THREAD_ATTRIBUTE_HANDLE_LIST"));
+            }
+            Ok(list)
+        }
+
+        fn as_mut_ptr(&mut self) -> *mut c_void {
+            self.buf.as_mut_ptr().cast()
+        }
+    }
+
+    impl Drop for ProcThreadAttrList {
+        fn drop(&mut self) {
+            if self.initialized {
+                // SAFETY: initialized by InitializeProcThreadAttributeList.
+                unsafe { DeleteProcThreadAttributeList(self.as_mut_ptr()) };
+            }
+        }
+    }
+
+    struct LocalMem(*mut c_void);
+
+    impl Drop for LocalMem {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: allocated by Win32 APIs documented to be freed with LocalFree.
+                unsafe { LocalFree(self.0) };
+            }
+        }
     }
 
     #[link(name = "advapi32")]
@@ -1114,7 +1236,49 @@ mod deelevate {
             new_token: *mut HANDLE,
         ) -> i32;
         fn ConvertStringSidToSidW(string_sid: *const u16, sid: *mut *mut c_void) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, string_sid: *mut *mut u16) -> i32;
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl: *const u16,
+            revision: u32,
+            sd: *mut *mut c_void,
+            sd_size: *mut u32,
+        ) -> i32;
+        fn GetSecurityDescriptorDacl(
+            sd: *mut c_void,
+            dacl_present: *mut i32,
+            dacl: *mut *mut c_void,
+            dacl_defaulted: *mut i32,
+        ) -> i32;
+        fn GetSecurityInfo(
+            handle: HANDLE,
+            object_type: i32,
+            security_info: u32,
+            owner: *mut *mut c_void,
+            group: *mut *mut c_void,
+            dacl: *mut *mut c_void,
+            sacl: *mut *mut c_void,
+            sd: *mut *mut c_void,
+        ) -> u32;
+        fn SetSecurityInfo(
+            handle: HANDLE,
+            object_type: i32,
+            security_info: u32,
+            owner: *mut c_void,
+            group: *mut c_void,
+            dacl: *const c_void,
+            sacl: *const c_void,
+        ) -> u32;
+        fn SetEntriesInAclW(
+            count: u32,
+            entries: *const ExplicitAccessW,
+            old_acl: *const c_void,
+            new_acl: *mut *mut c_void,
+        ) -> u32;
         fn GetLengthSid(sid: *mut c_void) -> u32;
+        #[cfg(test)]
+        fn GetSidSubAuthorityCount(sid: *mut c_void) -> *mut u8;
+        #[cfg(test)]
+        fn GetSidSubAuthority(sid: *mut c_void, sub_authority: u32) -> *mut u32;
         fn SetTokenInformation(
             token: HANDLE,
             class: u32,
@@ -1141,6 +1305,29 @@ mod deelevate {
         fn SetHandleInformation(object: HANDLE, mask: u32, flags: u32) -> i32;
         fn LocalFree(mem: *mut c_void) -> *mut c_void;
         fn TerminateProcess(process: HANDLE, exit_code: u32) -> i32;
+        fn GetCurrentThreadId() -> u32;
+        fn InitializeProcThreadAttributeList(
+            list: *mut c_void,
+            attr_count: u32,
+            flags: u32,
+            size: *mut usize,
+        ) -> i32;
+        fn UpdateProcThreadAttribute(
+            list: *mut c_void,
+            flags: u32,
+            attribute: usize,
+            value: *const c_void,
+            size: usize,
+            prev_value: *mut c_void,
+            return_size: *const usize,
+        ) -> i32;
+        fn DeleteProcThreadAttributeList(list: *mut c_void);
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetProcessWindowStation() -> HANDLE;
+        fn GetThreadDesktop(thread_id: u32) -> HANDLE;
     }
 
     pub(super) fn token_is_elevated(token: HANDLE) -> bool {
@@ -1171,8 +1358,116 @@ mod deelevate {
         token_is_elevated(owned.as_raw_handle())
     }
 
-    /// Creates a restricted LUA primary token from the current process token and lowers its
-    /// integrity level to Medium (`S-1-16-8192`).
+    fn query_token_info(token: HANDLE, class: u32, what: &str) -> Result<Vec<usize>, String> {
+        let mut len: u32 = 0;
+        // SAFETY: first call queries the required buffer size.
+        unsafe { GetTokenInformation(token, class, null_mut(), 0, &raw mut len) };
+        if len == 0 {
+            return Err(last_error(what));
+        }
+        let mut buf = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
+        let byte_len = (buf.len() * size_of::<usize>()) as u32;
+        // SAFETY: buf is pointer-aligned and at least `len` bytes.
+        if unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), byte_len, &raw mut len) } == 0 {
+            return Err(last_error(what));
+        }
+        Ok(buf)
+    }
+
+    #[cfg(test)]
+    pub(super) fn token_integrity_rid(token: HANDLE) -> Result<u32, String> {
+        let buf = query_token_info(token, TOKEN_INTEGRITY_LEVEL_CLASS, "reading token integrity level")?;
+        // SAFETY: buf holds a valid TOKEN_MANDATORY_LABEL populated by GetTokenInformation.
+        let sid = unsafe { (*buf.as_ptr().cast::<TokenMandatoryLabel>()).label.sid };
+        if sid.is_null() {
+            return Err("token integrity SID was null".into());
+        }
+        // SAFETY: valid SID pointer inside buf.
+        let count = unsafe { *GetSidSubAuthorityCount(sid) };
+        if count == 0 {
+            return Err("token integrity SID has no sub-authorities".into());
+        }
+        // SAFETY: last sub-authority index is in bounds.
+        Ok(unsafe { *GetSidSubAuthority(sid, (count - 1) as u32) })
+    }
+
+    fn sid_to_string(sid: *mut c_void) -> Result<String, String> {
+        let mut raw: *mut u16 = null_mut();
+        // SAFETY: valid SID pointer; raw is freed with LocalFree via LocalMem.
+        if unsafe { ConvertSidToStringSidW(sid, &raw mut raw) } == 0 || raw.is_null() {
+            return Err(last_error("formatting user SID"));
+        }
+        let _guard = LocalMem(raw.cast());
+        let mut len = 0usize;
+        // SAFETY: ConvertSidToStringSidW returns a NUL-terminated UTF-16 string.
+        while unsafe { *raw.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: valid UTF-16 slice of length `len`.
+        Ok(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(raw, len) }))
+    }
+
+    fn grant_window_object_access(handle: HANDLE, user_sid: *mut c_void, access: u32) {
+        if handle.is_null() || user_sid.is_null() {
+            return;
+        }
+        let mut old_dacl: *mut c_void = null_mut();
+        let mut old_sd: *mut c_void = null_mut();
+        // SAFETY: query existing DACL; old_sd is freed with LocalFree via LocalMem.
+        let err = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &raw mut old_dacl,
+                null_mut(),
+                &raw mut old_sd,
+            )
+        };
+        if err != 0 {
+            return;
+        }
+        let _sd_guard = LocalMem(old_sd);
+        // A NULL DACL already grants full access to everyone; do not replace it with a single-ACE DACL.
+        if old_dacl.is_null() {
+            return;
+        }
+        let ea = ExplicitAccessW {
+            grf_access_permissions: access,
+            grf_access_mode: GRANT_ACCESS,
+            grf_inheritance: NO_INHERITANCE,
+            trustee: TrusteeW {
+                p_multiple_trustee: null_mut(),
+                multiple_trustee_operation: NO_MULTIPLE_TRUSTEE,
+                trustee_form: TRUSTEE_IS_SID,
+                trustee_type: TRUSTEE_IS_UNKNOWN,
+                ptstr_name: user_sid.cast(),
+            },
+        };
+        let mut new_dacl: *mut c_void = null_mut();
+        // SAFETY: valid ExplicitAccessW and existing DACL; new_dacl freed with LocalFree via LocalMem.
+        if unsafe { SetEntriesInAclW(1, &raw const ea, old_dacl, &raw mut new_dacl) } != 0 || new_dacl.is_null() {
+            return;
+        }
+        let _dacl_guard = LocalMem(new_dacl);
+        // Best-effort: standard UAC desktops already allow the logon SID.
+        unsafe {
+            let _ = SetSecurityInfo(
+                handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                new_dacl,
+                null(),
+            );
+        }
+    }
+
+    /// Creates a restricted LUA primary token from the current process token, sets its owner and
+    /// default DACL for the token user, and lowers its integrity level to Medium (`S-1-16-8192`).
     pub(super) fn deelevated_restricted_token() -> Result<OwnedHandle, String> {
         let mut cur: HANDLE = null_mut();
         let access = TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
@@ -1204,24 +1499,112 @@ mod deelevate {
         // SAFETY: newly created restricted token handle.
         let restricted_owned = unsafe { OwnedHandle::from_raw_handle(restricted) };
 
-        // Lower integrity level to Medium (S-1-16-8192) when running above Medium.
+        // Set TokenOwner and TokenDefaultDacl to the user SID so CRT/user32 DLL initialization works
+        // without inheriting an Administrators-only default DACL.
+        let user_buf = query_token_info(restricted_owned.as_raw_handle(), TOKEN_USER_CLASS, "reading restricted token user")?;
+        // SAFETY: user_buf holds a valid TOKEN_USER populated by GetTokenInformation.
+        let user_sid = unsafe { (*user_buf.as_ptr().cast::<TokenUser>()).user.sid };
+        if user_sid.is_null() {
+            return Err("restricted token user SID was null".into());
+        }
+        let owner = TokenOwner { owner: user_sid };
+        // SAFETY: owner.owner points into user_buf which stays alive for this call.
+        if unsafe {
+            SetTokenInformation(
+                restricted_owned.as_raw_handle(),
+                TOKEN_OWNER_CLASS,
+                (&raw const owner).cast(),
+                size_of::<TokenOwner>() as u32,
+            )
+        } == 0
+        {
+            return Err(last_error("setting restricted token owner"));
+        }
+
+        let user_sid_str = sid_to_string(user_sid)?;
+        let sddl_w: Vec<u16> = format!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{user_sid_str})\0")
+            .encode_utf16()
+            .collect();
+        let mut sd: *mut c_void = null_mut();
+        // SAFETY: valid NUL-terminated SDDL string; sd freed via LocalMem.
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl_w.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut sd,
+                null_mut(),
+            )
+        } == 0 || sd.is_null()
+        {
+            return Err(last_error("building restricted token default DACL"));
+        }
+        let _sd_guard = LocalMem(sd);
+        let mut dacl_present: i32 = 0;
+        let mut dacl: *mut c_void = null_mut();
+        let mut dacl_defaulted: i32 = 0;
+        // SAFETY: sd is a valid self-relative security descriptor kept alive by _sd_guard.
+        if unsafe {
+            GetSecurityDescriptorDacl(sd, &raw mut dacl_present, &raw mut dacl, &raw mut dacl_defaulted)
+        } == 0 || dacl_present == 0 || dacl.is_null()
+        {
+            return Err(last_error("reading default DACL from security descriptor"));
+        }
+        let default_dacl = TokenDefaultDacl { default_dacl: dacl };
+        // SAFETY: default_dacl.default_dacl points into sd kept alive by _sd_guard.
+        if unsafe {
+            SetTokenInformation(
+                restricted_owned.as_raw_handle(),
+                TOKEN_DEFAULT_DACL_CLASS,
+                (&raw const default_dacl).cast(),
+                size_of::<TokenDefaultDacl>() as u32,
+            )
+        } == 0
+        {
+            return Err(last_error("setting restricted token default DACL"));
+        }
+
+        // Lower integrity level to Medium (S-1-16-8192) using a contiguous buffer holding both
+        // TokenMandatoryLabel and its SID bytes.
         let sid_w: Vec<u16> = "S-1-16-8192\0".encode_utf16().collect();
         let mut sid: *mut c_void = null_mut();
-        // SAFETY: valid NUL-terminated SID string; freed with LocalFree below.
-        if unsafe { ConvertStringSidToSidW(sid_w.as_ptr(), &raw mut sid) } != 0 && !sid.is_null() {
+        // SAFETY: valid NUL-terminated SID string; freed via LocalMem before returning.
+        if unsafe { ConvertStringSidToSidW(sid_w.as_ptr(), &raw mut sid) } == 0 || sid.is_null() {
+            return Err(last_error("parsing Medium integrity SID"));
+        }
+        let sid_guard = LocalMem(sid);
+        // SAFETY: valid SID pointer returned by ConvertStringSidToSidW.
+        let sid_len = unsafe { GetLengthSid(sid) } as usize;
+        if sid_len == 0 {
+            return Err("Medium integrity SID had zero length".into());
+        }
+        let header_size = size_of::<TokenMandatoryLabel>();
+        let total = header_size + sid_len;
+        let mut buf = vec![0usize; total.div_ceil(size_of::<usize>())];
+        let base_ptr = buf.as_mut_ptr().cast::<u8>();
+        // SAFETY: buf is at least header_size + sid_len bytes and non-overlapping with sid.
+        unsafe {
+            let inline_sid = base_ptr.add(header_size);
+            std::ptr::copy_nonoverlapping(sid.cast::<u8>(), inline_sid, sid_len);
             let label = TokenMandatoryLabel {
-                label: SidAndAttributes { sid, attributes: SE_GROUP_INTEGRITY },
+                label: SidAndAttributes {
+                    sid: inline_sid.cast(),
+                    attributes: SE_GROUP_INTEGRITY,
+                },
             };
-            let len = size_of::<TokenMandatoryLabel>() as u32 + unsafe { GetLengthSid(sid) };
-            let _ = unsafe {
-                SetTokenInformation(
-                    restricted_owned.as_raw_handle(),
-                    TOKEN_INTEGRITY_LEVEL_CLASS,
-                    (&raw const label).cast(),
-                    len,
-                )
-            };
-            unsafe { LocalFree(sid) };
+            std::ptr::write(base_ptr.cast::<TokenMandatoryLabel>(), label);
+        }
+        drop(sid_guard);
+        // SAFETY: buf holds a contiguous TokenMandatoryLabel + SID of exactly `total` bytes.
+        if unsafe {
+            SetTokenInformation(
+                restricted_owned.as_raw_handle(),
+                TOKEN_INTEGRITY_LEVEL_CLASS,
+                base_ptr.cast(),
+                total as u32,
+            )
+        } == 0
+        {
+            return Err(last_error("lowering token integrity level to Medium"));
         }
         Ok(restricted_owned)
     }
@@ -1259,13 +1642,20 @@ mod deelevate {
         out
     }
 
-    pub(super) fn windows_command_line(exe: &Path, args: &[String]) -> Vec<u16> {
-        let mut cmd = quote_arg(&exe.to_string_lossy());
+    pub(super) fn try_windows_command_line(exe: &Path, args: &[String]) -> Result<Vec<u16>, String> {
+        let exe_s = exe.to_string_lossy();
+        if exe_s.contains('\0') {
+            return Err("executable path contains a NUL byte".into());
+        }
+        let mut cmd = quote_arg(&exe_s);
         for arg in args {
+            if arg.contains('\0') {
+                return Err("command-line argument contains a NUL byte".into());
+            }
             cmd.push(' ');
             cmd.push_str(&quote_arg(arg));
         }
-        cmd.encode_utf16().chain([0]).collect()
+        Ok(cmd.encode_utf16().chain([0]).collect())
     }
 
     fn merged_env_block(changes: &[(String, Option<String>)]) -> Vec<u16> {
@@ -1316,20 +1706,41 @@ mod deelevate {
         make_inheritable(stderr_f.as_raw_handle()).map_err(&failed)?;
 
         let app_w = wide(target.exe.as_os_str());
-        let mut cmd_w = windows_command_line(&target.exe, &target.args);
+        let mut cmd_w = try_windows_command_line(&target.exe, &target.args).map_err(&failed)?;
         let cwd_w = wide(out.as_os_str());
         let env_w = merged_env_block(&target.env);
 
-        // SAFETY: zero-initialized STARTUPINFOW and PROCESS_INFORMATION.
-        let mut si: StartupInfoW = unsafe { zeroed() };
-        si.cb = size_of::<StartupInfoW>() as u32;
-        si.flags = STARTF_USESTDHANDLES;
-        si.std_input = nul_in.as_raw_handle();
-        si.std_output = stdout_f.as_raw_handle();
-        si.std_error = stderr_f.as_raw_handle();
+        // Best-effort grant non-admin interactive access to the current window station and desktop
+        // so user32.dll initialization succeeds on non-split elevated accounts (e.g. CI runners).
+        if let Ok(user_buf) = query_token_info(token.as_raw_handle(), TOKEN_USER_CLASS, "reading token user") {
+            // SAFETY: user_buf holds a valid TOKEN_USER populated by GetTokenInformation.
+            let user_sid = unsafe { (*user_buf.as_ptr().cast::<TokenUser>()).user.sid };
+            // SAFETY: process window station and thread desktop pseudo/borrowed handles (must not be closed).
+            let winsta = unsafe { GetProcessWindowStation() };
+            let desk = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            grant_window_object_access(winsta, user_sid, READ_CONTROL | WINSTA_ALL_ACCESS);
+            grant_window_object_access(desk, user_sid, READ_CONTROL | DESKTOP_ALL_NON_ADMIN);
+        }
+
+        let mut inherit_handles = [
+            nul_in.as_raw_handle(),
+            stdout_f.as_raw_handle(),
+            stderr_f.as_raw_handle(),
+        ];
+        let mut attr_list = ProcThreadAttrList::with_handles(&mut inherit_handles).map_err(&failed)?;
+
+        // SAFETY: zero-initialized STARTUPINFOEXW and PROCESS_INFORMATION.
+        let mut si: StartupInfoExW = unsafe { zeroed() };
+        si.startup_info.cb = size_of::<StartupInfoExW>() as u32;
+        si.startup_info.flags = STARTF_USESTDHANDLES;
+        si.startup_info.std_input = inherit_handles[0];
+        si.startup_info.std_output = inherit_handles[1];
+        si.startup_info.std_error = inherit_handles[2];
+        si.attribute_list = attr_list.as_mut_ptr();
         let mut pi: ProcessInformation = unsafe { zeroed() };
 
-        // SAFETY: restricted token from current process requires no SeAssignPrimaryTokenPrivilege.
+        // SAFETY: restricted token from current process requires no SeAssignPrimaryTokenPrivilege;
+        // PROC_THREAD_ATTRIBUTE_HANDLE_LIST ensures only stdio handles are inherited.
         let ok = unsafe {
             CreateProcessAsUserW(
                 token.as_raw_handle(),
@@ -1337,14 +1748,18 @@ mod deelevate {
                 cmd_w.as_mut_ptr(),
                 null(),
                 null(),
-                1, // bInheritHandles = TRUE
-                CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                1, // bInheritHandles = TRUE (scoped by PROC_THREAD_ATTRIBUTE_HANDLE_LIST)
+                CREATE_NO_WINDOW
+                    | CREATE_SUSPENDED
+                    | CREATE_UNICODE_ENVIRONMENT
+                    | EXTENDED_STARTUPINFO_PRESENT,
                 env_w.as_ptr().cast(),
                 cwd_w.as_ptr(),
-                &raw const si,
+                (&raw const si).cast(),
                 &raw mut pi,
             )
         };
+        drop(attr_list);
         if ok == 0 {
             return Err(failed(last_error("CreateProcessAsUserW")));
         }

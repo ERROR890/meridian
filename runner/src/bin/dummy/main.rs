@@ -692,6 +692,7 @@ unsafe fn lay_out() -> usize {
         half(0x80 + 6, 1); // NumberOfSections
         word(0x88, title::PE_TIMESTAMP + u32::from(kind == "stamp"));
         half(0x80 + 20, 0xF0); // SizeOfOptionalHeader (PE64)
+        half(0x80 + 24, 0x20b); // Magic of the optional header (PE32+)
         word(0x80 + 0x50, size as u32 - if kind == "size" { PAGE as u32 } else { 0 });
         if kind == "twice" {
             let other = VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_READWRITE) as usize;

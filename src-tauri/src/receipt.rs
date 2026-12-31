@@ -48,10 +48,14 @@ pub fn parse_gate_receipt(value: &serde_json::Value) -> Option<ReceiptSummary> {
                 .as_deref()
                 .is_some_and(|s| s.eq_ignore_ascii_case("COMPLETED"))
         });
+    let status_ok = run_status
+        .as_deref()
+        .is_none_or(|s| s.eq_ignore_ascii_case("COMPLETED"));
     let valid = obj
         .get("valid")
         .and_then(|v| v.as_bool())
-        .unwrap_or(completed);
+        .unwrap_or(completed)
+        && status_ok;
     let console = obj
         .get("console")
         .and_then(|v| v.as_str())
@@ -211,10 +215,10 @@ pub fn write_ready_marker(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    // Pure measurement validity: completed run with no failed receipt runStatus.
+    // Pure measurement validity: completed run with a valid, COMPLETED receipt.
     let publishable = complete
         && status.eq_ignore_ascii_case("COMPLETED")
-        && receipt.map_or(true, |r| {
+        && receipt.is_some_and(|r| {
             r.valid
                 && r.run_status
                     .as_deref()
@@ -341,6 +345,30 @@ mod tests {
         // Tampering with the ZIP must invalidate marker verification.
         fs::write(&zip, b"PK\x03\x04tampered").unwrap();
         assert!(!verify_ready_marker(&zip.with_extension("ready")).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_run_status_forces_invalid_even_when_valid_flag_is_true() {
+        let failed = json!({
+            "schema": "meridian/measurement-receipt",
+            "runStatus": "FAILED",
+            "valid": true,
+            "completed": true
+        });
+        let summary = parse_gate_receipt(&failed).unwrap();
+        assert!(!summary.valid);
+    }
+
+    #[test]
+    fn missing_receipt_marks_ready_marker_not_publishable() {
+        let dir = std::env::temp_dir().join(format!("meridian-receipt-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("run.zip");
+        fs::write(&zip, b"PK\x03\x04test").unwrap();
+        let marker = write_ready_marker(&zip, "alpha", Some("abc"), Some("series-x"), "COMPLETED", true, None).unwrap();
+        assert!(!marker.publishable);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -108,7 +108,7 @@ try {
     }
     Assert-SafeTree $Stage
     Assert-SafeTree $Target
-    & robocopy.exe $payload $Target /E /XJ /IS /IT /XF "Dora-Bench.exe" /R:2 /W:1 /NJH /NJS /NP | Out-Null
+    & "$env:SystemRoot\System32\robocopy.exe" $payload $Target /E /XJ /IS /IT /XF "Dora-Bench.exe" /R:2 /W:1 /NJH /NJS /NP | Out-Null
     $code = $LASTEXITCODE
     if ($code -ge 8) { throw "robocopy failed with exit code $code" }
     # Shortcuts to the old name must not start an old version.
@@ -856,8 +856,9 @@ mod tests {
 
     #[test]
     fn directory_sync_refuses_junctions() {
-        assert!(UPDATE_HELPER.contains("& robocopy.exe $payload $Target /E /XJ /IS /IT"), "the sync must keep /XJ");
-        assert!(!UPDATE_HELPER.contains("robocopy.exe $payload $Target /E /IS"), "never sync through junctions");
+        assert!(UPDATE_HELPER.contains(r#"& "$env:SystemRoot\System32\robocopy.exe" $payload $Target /E /XJ /IS /IT"#), "the sync must keep /XJ and System32 robocopy");
+        assert!(!UPDATE_HELPER.contains(r#"robocopy.exe" $payload $Target /E /IS"#), "never sync through junctions");
+        assert!(!UPDATE_HELPER.contains("& robocopy.exe "), "never invoke bare robocopy from PATH");
     }
 
     #[cfg(windows)]

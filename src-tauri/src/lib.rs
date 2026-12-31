@@ -704,12 +704,7 @@ fn parse_heap_helper_reply(text: &str) -> Option<(i32, Value)> {
 
 #[cfg(windows)]
 fn run_elevated_heap_helper(cli: &Path, exe: &str, mb: u32) -> Result<Option<Value>, String> {
-    let reply_path = std::env::temp_dir().join(format!(
-        "meridian-heap-reply-{}-{}.txt",
-        std::process::id(),
-        next_id()
-    ));
-    let _ = fs::remove_file(&reply_path);
+    let (slot_dir, reply_path) = crate::cli::create_reply_slot(&std::env::temp_dir(), "meridian-heap-reply")?;
     let reply_text = display_path(&reply_path);
     let arg_line = format!(
         "heap set --exe {} --mb {} --reply-file {}",
@@ -727,9 +722,15 @@ fn run_elevated_heap_helper(cli: &Path, exe: &str, mb: u32) -> Result<Option<Val
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let output = launcher.output().map_err(|err| format!("Could not start the UAC prompt: {}", err))?;
-    let reply_raw = fs::read_to_string(&reply_path).ok();
-    let _ = fs::remove_file(&reply_path);
+    let output = match launcher.output() {
+        Ok(output) => output,
+        Err(err) => {
+            crate::cli::cleanup_reply_slot(&slot_dir, &reply_path);
+            return Err(format!("Could not start the UAC prompt: {}", err));
+        }
+    };
+    let reply_raw = crate::cli::read_reply_file_safely(&reply_path);
+    crate::cli::cleanup_reply_slot(&slot_dir, &reply_path);
     if let Some(raw) = reply_raw.as_deref() {
         if let Some((code, payload)) = parse_heap_helper_reply(raw) {
             if code == 0 && payload.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -2000,9 +2001,9 @@ fn utf16le_base64(text: &str) -> String {
 fn elevated_repair_grant_line(account: Option<&str>) -> String {
     match account {
         Some(user) if !user.trim().is_empty() => {
-            format!(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant {} /T /C /Q 2>&1 | Out-Null"#, powershell_quoted(&format!("{}:(OI)(CI)F", user.trim())))
+            format!(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant {} /T /C /L /Q 2>&1 | Out-Null"#, powershell_quoted(&format!("{}:(OI)(CI)F", user.trim())))
         }
-        _ => r#"& "$env:SystemRoot\System32\icacls.exe" $p /reset /T /C /Q 2>&1 | Out-Null"#.to_string(),
+        _ => r#"& "$env:SystemRoot\System32\icacls.exe" $p /reset /T /C /L /Q 2>&1 | Out-Null"#.to_string(),
     }
 }
 
@@ -2230,7 +2231,7 @@ const PROMPT_CANCELLED: i32 = 1223;
 #[cfg_attr(not(windows), allow(dead_code))]
 fn ask_windows_script(script: &str) -> String {
     format!(
-        "try {{ $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{}'; exit $p.ExitCode }} catch {{ exit {} }}",
+        "try {{ $ps = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'; $p = Start-Process $ps -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{}'; exit $p.ExitCode }} catch {{ exit {} }}",
         utf16le_base64(script), PROMPT_CANCELLED
     )
 }
@@ -2249,7 +2250,7 @@ async fn allow_without_admin() -> Value {
             return json!({"ok": false, "message": "Windows did not say which account you use, so nothing was changed."});
         };
         let outer = ask_windows_script(&add_log_user_script(&sid));
-        let done = no_window(&mut Command::new("powershell")).args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]).arg(&outer)
+        let done = no_window(&mut Command::new(hw_meta::system_binary(r"WindowsPowerShell\v1.0\powershell.exe"))).args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]).arg(&outer)
             .stdin(std::process::Stdio::null()).output();
         let (ok, message) = match done.map(|out| out.status.code()) {
             Ok(Some(0)) => (true, "Done. Sign out of Windows and back in, then Meridian can run benchmarks without administrator rights."),
@@ -9950,7 +9951,7 @@ mod tests {
     fn allow_without_admin_adds_only_that_account_and_tells_what_windows_did() {
         const NOBODY: &str = "S-1-5-21-0-0-0-1";
         let run = |stand_in: &str, script: &str| {
-            let out = no_window(&mut Command::new("powershell")).args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
+            let out = no_window(&mut Command::new(hw_meta::system_binary(r"WindowsPowerShell\v1.0\powershell.exe"))).args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
                 .arg(format!("{stand_in}; {script}")).stdin(std::process::Stdio::null()).output().unwrap();
             (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_string())
         };
@@ -9962,7 +9963,8 @@ mod tests {
         assert_eq!(adding("Write-Error 'no' -ErrorId 'AccessDenied'"), (Some(3), named));
         let ask = ask_windows_script(&add);
         let asking = |then: &str| run(&format!("function Start-Process {{ [CmdletBinding()] param($FilePath, $Verb, [switch]$Wait, [switch]$PassThru, $WindowStyle, $ArgumentList) [Console]::Out.Write(\"$FilePath $Verb $Wait \" + [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1]))); {then} }}"), &ask);
-        let asked = format!("powershell RunAs True {add}");
+        let sys_root = std::env::var("SystemRoot").unwrap_or_default();
+        let asked = format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe RunAs True {add}", sys_root.trim_end_matches(['\\', '/']));
         for code in [0, 3, 10] {
             assert_eq!(asking(&format!("[pscustomobject]@{{ ExitCode = {code} }}")), (Some(code), asked.clone()));
         }
@@ -10088,17 +10090,17 @@ mod tests {
         let script = elevated_repair_script(&paths, Some(r"DESKTOP\tester"));
         assert!(script.contains(r#"& "$env:SystemRoot\System32\takeown.exe" /F $p /R /D Y"#), "takeown must run without /A: {}", script);
         assert!(!script.contains("/R /A"), "the Administrators group must not take ownership: {}", script);
-        assert!(script.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant 'DESKTOP\tester:(OI)(CI)F' /T /C /Q"#), "the interactive user must get an explicit grant: {}", script);
+        assert!(script.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant 'DESKTOP\tester:(OI)(CI)F' /T /C /L /Q"#), "the interactive user must get an explicit grant: {}", script);
         assert!(!script.contains("/reset"), "a plain inherited-ACL reset must not be used when the account is known: {}", script);
 
         // Without an account (no USERNAME env), the script falls back to the old reset.
         let fallback = elevated_repair_script(&paths, None);
-        assert!(fallback.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /reset /T /C /Q"#), "fallback: {}", fallback);
+        assert!(fallback.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /reset /T /C /L /Q"#), "fallback: {}", fallback);
         assert!(fallback.contains(r#"& "$env:SystemRoot\System32\takeown.exe" /F $p /R /D Y"#), "fallback takeown: {}", fallback);
 
         // An account with an apostrophe must stay a valid single-quoted PowerShell string.
         let odd = elevated_repair_script(&paths, Some("O'BRIEN\\user"));
-        assert!(odd.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant 'O''BRIEN\user:(OI)(CI)F' /T /C /Q"#), "escaped account: {}", odd);
+        assert!(odd.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant 'O''BRIEN\user:(OI)(CI)F' /T /C /L /Q"#), "escaped account: {}", odd);
     }
 
     #[test]
@@ -10107,12 +10109,12 @@ mod tests {
         let script = reset_kit_permissions_script(&paths, Some(r"DESKTOP\tester"));
         assert!(script.contains(r#"& "$env:SystemRoot\System32\takeown.exe" /F $p /R /D Y"#), "takeown must run without /A: {}", script);
         assert!(!script.contains("/R /A"), "the Administrators group must not take ownership: {}", script);
-        assert!(script.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant 'DESKTOP\tester:(OI)(CI)F' /T /C /Q"#), "the interactive user must get an explicit grant: {}", script);
+        assert!(script.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /grant 'DESKTOP\tester:(OI)(CI)F' /T /C /L /Q"#), "the interactive user must get an explicit grant: {}", script);
         assert!(!script.contains("/reset"), "a plain inherited-ACL reset must not be used when the account is known: {}", script);
 
         // Without an account (no USERNAME env), the script falls back to the old reset.
         let fallback = reset_kit_permissions_script(&paths, None);
-        assert!(fallback.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /reset /T /C /Q"#), "fallback: {}", fallback);
+        assert!(fallback.contains(r#"& "$env:SystemRoot\System32\icacls.exe" $p /reset /T /C /L /Q"#), "fallback: {}", fallback);
         assert!(fallback.contains(r#"& "$env:SystemRoot\System32\takeown.exe" /F $p /R /D Y"#), "fallback takeown: {}", fallback);
     }
 
@@ -10161,7 +10163,7 @@ mod tests {
         let (calls, said) = with_a_takeown_that_wants('J', 'J', "repair", &repair);
         assert_eq!(calls, [
             format!("takeown /F {folder} /R /D Y"), format!("takeown /F {folder} /R /D J"),
-            format!(r"icacls {folder} /grant DESKTOP\tester:(OI)(CI)F /T /C /Q"),
+            format!(r"icacls {folder} /grant DESKTOP\tester:(OI)(CI)F /T /C /L /Q"),
         ], "{said}");
         assert!(!said.contains("takeown failed"), "{said}");
         let (calls, said) = with_a_takeown_that_wants('J', 'J', "kit", &kit);

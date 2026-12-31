@@ -67,11 +67,21 @@ fn freecam_and_run_validate_flight_runner_frames_against_summary() {
 fn runner_receipt_reports_objective_metadata_without_g6_hold() {
     let dir = Dir::new("runner-meta");
     let result = dir.write("result.json", &json!({"console": "series-x", "complete": true}).to_string());
+    dir.write("frames.csv", "Application,ProcessID,SwapChainAddress,PresentRuntime,CPUStartQPC,MsBetweenPresents,MsGPUBusy\n\
+game.exe,42,0xABC,DXGI,9990000,16.0,8.0\n");
     dir.write("pc-info.json", r#"{"gpus":[{"name":"NVIDIA GeForce RTX 5070","driver":"32.0.16.1742"}]}"#);
     let (code, json, _) = audit(&["--result", &result]);
     assert_eq!((code, &json["valid"]), (0, &json!(true)), "{json}");
     assert_eq!(json["checks"]["metadata"]["gpu"], "NVIDIA GeForce RTX 5070", "{json}");
     assert!(json.get("gates").is_none());
+}
+
+#[test]
+fn runner_receipt_without_frames_or_completion_fails_closed() {
+    let dir = Dir::new("runner-empty");
+    let result = dir.write("result.json", "{}");
+    let (code, json, _) = audit(&["--result", &result]);
+    assert_eq!((code, &json["valid"]), (1, &json!(false)), "{json}");
 }
 
 #[test]

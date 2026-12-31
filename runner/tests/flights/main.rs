@@ -100,7 +100,7 @@ fn a_dll_without_its_functions_is_refused_before_the_game_starts() {
     let root = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
     t.dll = Path::new(&root).join(r"System32\version.dll");
     let f = t.fly();
-    f.ends(2, Status::Failed, "the DLL has no such function");
+    f.ends(2, Status::Failed, "the DLL has no 'start' export");
     assert!(!f.out.join("game-stdout.txt").exists() && f.progress.is_empty());
 }
 
