@@ -184,8 +184,14 @@ fn audit_runner(result_path: &Path, frames_opt: Option<&Path>) -> AuditReport {
     let completed = doc
         .get("complete")
         .and_then(Value::as_bool)
-        .or_else(|| doc.get("status").and_then(Value::as_str).map(|s| s.eq_ignore_ascii_case("complete") || s.eq_ignore_ascii_case("completed")))
-        .unwrap_or(true);
+        .or_else(|| {
+            doc.get("status").and_then(Value::as_str).map(|s| {
+                s.eq_ignore_ascii_case("ok")
+                    || s.eq_ignore_ascii_case("complete")
+                    || s.eq_ignore_ascii_case("completed")
+            })
+        })
+        .unwrap_or(false);
     if !completed {
         issues.push("run did not complete".to_string());
     }
@@ -215,7 +221,10 @@ fn audit_runner(result_path: &Path, frames_opt: Option<&Path>) -> AuditReport {
                 json!({"present": false, "detail": err})
             }
         },
-        None => json!({"present": false, "detail": "frames.csv not supplied"}),
+        None => {
+            issues.push("frames.csv not found".to_string());
+            json!({"present": false, "detail": "frames.csv not found"})
+        }
     };
 
     let metadata = json!({
@@ -271,7 +280,12 @@ fn audit_freecam(freecam_path: &Path, run_path: &Path, frames_opt: Option<&Path>
         .get("complete")
         .and_then(Value::as_bool)
         .or_else(|| freecam.pointer("/measured/complete").and_then(Value::as_bool))
-        .unwrap_or(true);
+        .or_else(|| {
+            freecam.get("status").and_then(Value::as_str).map(|s| {
+                s.eq_ignore_ascii_case("complete") || s.eq_ignore_ascii_case("completed")
+            })
+        })
+        .unwrap_or(false);
     if !completed {
         issues.push("flight did not complete".to_string());
     }
@@ -468,5 +482,66 @@ mod tests {
         assert!(parse_args(&v("--receipt g.json")).is_err());
         assert!(parse_args(&v("--receipt g.json --fair f.json --frames c.csv")).is_err());
         assert!(parse_args(&v("--result r.json --freecam f.json --run x.json")).is_err());
+    }
+
+    #[test]
+    fn audit_runner_fails_closed_on_empty_json_without_frames() {
+        let dir = std::env::temp_dir().join(format!("meridian-audit-runner-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let result = dir.join("result.json");
+        std::fs::write(&result, "{}").unwrap();
+        let report = audit_runner(&result, None);
+        assert!(!report.valid, "empty result.json without frames.csv must fail: {report:?}");
+        assert!(report.issues.iter().any(|i| i.contains("did not complete")));
+        assert!(report.issues.iter().any(|i| i.contains("frames.csv")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audit_runner_accepts_status_ok_with_matching_frames() {
+        let dir = std::env::temp_dir().join(format!("meridian-audit-runner-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let result = dir.join("result.json");
+        let frames = dir.join("frames.csv");
+        let csv = (0..10).fold(
+            "Application,ProcessID,SwapChainAddress,MsBetweenPresents,CPUStartQPC\n".to_string(),
+            |text, at| text + &format!("demo.exe,42,0xA,100,{}\n", 10_001 + at * 100),
+        );
+        std::fs::write(&frames, csv).unwrap();
+        std::fs::write(
+            &result,
+            json!({
+                "status": "ok",
+                "summary": {"fps_mean": 10.0, "samples": 10}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let report = audit_runner(&result, Some(&frames));
+        assert!(report.valid, "status=ok with matching frames.csv should pass: {report:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audit_freecam_fails_closed_when_completion_fields_omitted() {
+        let dir = std::env::temp_dir().join(format!("meridian-audit-freecam-incomplete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let freecam = dir.join("freecam.json");
+        let run = dir.join("run.json");
+        let frames = dir.join("frames.csv");
+        let csv = (0..10).fold(
+            "Application,ProcessID,SwapChainAddress,MsBetweenPresents,CPUStartQPC\n".to_string(),
+            |text, at| text + &format!("demo.exe,42,0xA,100,{}\n", 10_001 + at * 100),
+        );
+        std::fs::write(&frames, csv).unwrap();
+        std::fs::write(&freecam, "{}").unwrap();
+        std::fs::write(&run, json!({"summary": {"fps_mean": 10.0, "samples": 10}}).to_string()).unwrap();
+        let report = audit_freecam(&freecam, &run, Some(&frames));
+        assert!(!report.valid, "missing completion fields must fail closed: {report:?}");
+        assert!(report.issues.iter().any(|i| i.contains("did not complete")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -456,7 +456,7 @@ fn write_with(flight: &Path, metadata: &Metadata) -> Result<(PathBuf, Vec<String
             .and_then(Value::as_bool)
             .unwrap_or_else(|| {
                 crate::receipt::read_gate_receipt(&flight.join("gate_receipt.json"))
-                    .map_or(true, |receipt| receipt.valid)
+                    .is_some_and(|receipt| receipt.valid)
             });
         if summary["complete"] != true || summary["status"] != "complete" || !receipt_valid {
             add("DIAGNOSTIC-ONLY.txt", b"Not publishable: failed or incomplete flight.\n")?;
@@ -812,6 +812,43 @@ mod tests {
             .expect("files checksum check present");
         assert_eq!(files_check["status"], "PASS", "{verified}");
         assert_ne!(verified["overall"], "FAIL", "{verified}");
+    }
+
+    #[test]
+    fn missing_check_valid_and_gate_receipt_marks_zip_diagnostic_only() {
+        let dir = crate::build_repairs::ScratchFolder::new("flightzip-missing-receipt").unwrap();
+        let flight = dir.0.join("20261230T010203Z-demo-series-x");
+        let run = flight.join("measured").join("run");
+        fs::create_dir_all(&run).unwrap();
+        let camera = "H 2 1000 20 1 10\nU 1 21 2 6 1\nP 0 5000\nP 4 10000\nP 5 12000\nP 6 12100\nZ RELEASED 0\n";
+        let frames = (0..20).fold("Application,ProcessID,SwapChainAddress,MsBetweenPresents,CPUStartQPC\n".to_string(), |text, at| text + &format!("demo.exe,42,0xA,100,{}\n", 10_001 + at * 100));
+        for (name, text) in [("camera.log", camera), ("frames.csv", frames.as_str()), ("game-stdout.txt", "ok\n"), ("game-stderr.txt", "")] {
+            fs::write(run.join(name), text).unwrap();
+        }
+        fs::write(run.join("result.json"), json!({"schema": 1, "status": "ok", "zones": [{"name": "coast", "status": "ok", "reason": null, "seconds": 2.0, "capture": {"frames": 20, "low_1pct_fps": 10.0}}]}).to_string()).unwrap();
+        let summary = json!({
+            "build": "demo", "console": "series-x", "console_label": "Series X", "track": "city",
+            "fps_cap": 240, "rules": "2026-12-24-uniform", "complete": true, "status": "complete",
+            "started_utc": "2026-12-30T01:02:03Z", "finished_utc": "2026-12-30T01:05:00Z",
+            "measured": {
+                "fps": 10.0, "low_1pct_fps": 10.0, "frames": 20,
+                "p50_ms": 100.0, "p95_ms": 100.0, "p99_ms": 100.0,
+                "track_sha256": "ab",
+                "passes": [{"index": 1, "name": "coast", "frames": 20, "fps": 10.0, "low_1pct_fps": 10.0, "p50_ms": 100.0, "p95_ms": 100.0, "p99_ms": 100.0}]
+            }
+        });
+        fs::write(flight.join("freecam.json"), summary.to_string()).unwrap();
+
+        let (zip, _) = write_with(&flight, &test_metadata()).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        let mut has_diagnostic = false;
+        for i in 0..archive.len() {
+            if archive.by_index(i).unwrap().name().unwrap() == "DIAGNOSTIC-ONLY.txt" {
+                has_diagnostic = true;
+                break;
+            }
+        }
+        assert!(has_diagnostic, "missing check.valid and gate_receipt.json must emit DIAGNOSTIC-ONLY.txt");
     }
 
     #[test]
