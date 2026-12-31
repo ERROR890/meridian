@@ -6,6 +6,8 @@ This is the state on 2026-12-31. A part is retired only when its replacement doe
 
 - A person or agent that has read an old part must not write its replacement. They may measure, test and describe behavior.
 - A replacement is written from `docs/clean-room-spec.md`, `runner/CONTRACT.md` and observed inputs and outputs only.
+- The description names inputs, outputs, states, limits and failures. It holds no code and no patterns of the old part, and it does not say how the old part reaches a result. What is known only from the old source is left out.
+- The writer works in a new folder without this repository, its history or its releases. The person who knows the old part runs the acceptance tests and reports results, not reasons from the old source.
 - Whoever writes a replacement states what they have read. An agent thread that has worked on both sides counts as having read both.
 
 ## State
@@ -17,7 +19,7 @@ This is the state on 2026-12-31. A part is retired only when its replacement doe
 | `preflight.rs` | activity-workbench | `clean_room/preflight.rs`, `topology.rs`, `capability.rs` | Different finding codes, and it knows only settings that start with `MERIDIAN_`. Not compared on real builds. |
 | `family.rs` | activity-workbench | None | Needs a description of its behavior first. |
 | `freecam.rs`: settings, limits, summaries | activity-workbench | None | Needs a description of its behavior first. |
-| `runner/`: hook, camera, scene controls, offsets | QFV, VIctory, steenax, sandbar, ScriptHookVI, VIper, NativeDB | None with the same abilities | `meridian-next` flies only in builds that load its camera themselves. No build does that yet. |
+| `runner/`: hook, camera, scene controls, offsets | QFV, VIctory, steenax, sandbar, ScriptHookVI, VIper, NativeDB | None with the same abilities | `meridian-next` flies only in builds that load its camera themselves. No build does that yet. Decided: a new runner from a description of behavior, with scripted flights. The current one stays until the new one does the same in tests and in the game. |
 | `assets/activity-kit` | actiVIty Kit 4 | None | Needs a decision about its successor. |
 
 ## How it was measured
@@ -29,7 +31,7 @@ Today's old audit and the clean-room audit ran on the same saved logs, without t
 | 18 with the runner's `result.json` (15 complete, 2 device losses, 1 without frames) | 18 of 18 agree | 18 of 18 agree |
 | 14 from the time before that runner (4 complete, 10 device losses) | 10 of 14 agree | 10 of 14 agree |
 
-The 4 that differ are complete flights with the old `frames.csv`, which has no `ProcessID` and `SwapChainAddress`. Section 2.2 of the specification requires both, and Meridian no longer writes such files.
+The 4 that differ are complete flights with the old `frames.csv`, which has no `ProcessID` and `SwapChainAddress`. Section 2.2 of the specification requires both, and Meridian no longer writes such files. **These 4 mismatches are known and deferred.** They do not hold up the retirement: Meridian keeps opening such flights as legacy results, and the clean-room audit does not have to accept the old format.
 
 The saved `gate_receipt.json` files cannot be used for this: older versions of Meridian wrote `HOLD` or `REJECT` there, and the audit of today no longer gives such a verdict. For the same reason the shadow report of `meridian-audit` can say `valid_agree=false` for a saved flight. It compares with the saved word.
 
@@ -44,7 +46,7 @@ Found by its output only:
 - **Skipped draws:** how many draws and dispatches the build left out, for the warm-up and the measured flight. 1 flight has it.
 - **Receipt line in parts:** a build that reports only its upscaler or profile gives no receipt at all. The old part keeps what is there.
 
-`gates.rs`, `rt.rs`, `sync.rs` and `mesh.rs` are used by no program, only by tests. The old audit has no such verdicts any more, so they replace nothing.
+`gates.rs`, `rt.rs`, `sync.rs` and `mesh.rs` are used by no program, only by tests. The old audit has no such verdicts any more, so they replace nothing. They stay as test scaffolding for now.
 
 ## Failures that need a rule
 
@@ -72,4 +74,4 @@ Still without any real sample: out of memory, shader abort, a stop by the watchd
 4. Turn the replacement on by default for one release, with the old part as the comparison.
 5. Remove the old part and move its credits to a history file.
 
-The runner and the kit follow the same steps after the decision about what replaces them.
+The runner follows the same steps with its own description. The kit does too, after the decision about what replaces it.
