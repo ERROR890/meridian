@@ -291,14 +291,153 @@ fn answer_to(reply_file: Option<&Path>, result: Result<Value, Refusal>) -> i32 {
     let (exit, value) = match result { Ok(value) => (0, value), Err(Refusal(exit, value)) => (exit, value) };
     let line = value.to_string();
     if let Some(path) = reply_file {
-        let tmp = path.with_extension("tmp");
-        if fs::write(&tmp, format!("{exit}\n{line}\n")).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
+        let _ = write_reply_file_safely(path, &format!("{exit}\n{line}\n"));
     }
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}").and_then(|_| out.flush());
     exit
+}
+
+/// Returns true when `path` exists as a symlink or (on Windows) a reparse point.
+pub(crate) fn is_symlink_or_reparse(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Generates 16 random bytes as 32 lowercase hex characters.
+pub(crate) fn random_reply_nonce() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
+        }
+        // SAFETY: `bytes` is a valid writable 16-byte buffer; BCRYPT_USE_SYSTEM_PREFERRED_RNG = 2.
+        let status = unsafe {
+            BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, 0x0000_0002)
+        };
+        if status < 0 {
+            return Err(format!("Could not generate a reply name (BCryptGenRandom {status:#x})."));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        let mut urandom = fs::File::open("/dev/urandom")
+            .map_err(|err| format!("Could not open /dev/urandom: {err}"))?;
+        urandom
+            .read_exact(&mut bytes)
+            .map_err(|err| format!("Could not read random bytes: {err}"))?;
+    }
+    let mut hex = String::with_capacity(32);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+/// Creates a fresh random subdirectory under `base` and returns `(slot_dir, reply_path)`.
+/// Refuses symlink/reparse `base` or newly created `slot_dir`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn create_reply_slot(base: &Path, prefix: &str) -> Result<(PathBuf, PathBuf), String> {
+    if is_symlink_or_reparse(base) {
+        return Err(format!("Refusing reply directory through a symlink or reparse point: {}", base.display()));
+    }
+    let nonce = random_reply_nonce()?;
+    let dir = base.join(format!("{prefix}-{nonce}"));
+    fs::create_dir(&dir).map_err(|err| format!("Could not create reply directory: {err}"))?;
+    if is_symlink_or_reparse(&dir) {
+        let _ = fs::remove_dir(&dir);
+        return Err("Refusing reply directory that resolved to a symlink or reparse point.".into());
+    }
+    let reply = dir.join("reply.txt");
+    Ok((dir, reply))
+}
+
+/// Reads `reply_path` only if it is a regular non-symlink/non-reparse file.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn read_reply_file_safely(reply_path: &Path) -> Option<String> {
+    if is_symlink_or_reparse(reply_path) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(reply_path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    fs::read_to_string(reply_path).ok()
+}
+
+/// Removes a reply slot created by `create_reply_slot` without following symlinks/reparse points.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn cleanup_reply_slot(slot_dir: &Path, reply_path: &Path) {
+    if !is_symlink_or_reparse(reply_path) {
+        let _ = fs::remove_file(reply_path);
+    }
+    if !is_symlink_or_reparse(slot_dir) {
+        let _ = fs::remove_dir(slot_dir);
+    }
+}
+
+/// Writes an elevated helper reply safely: rejects UNC/device paths, symlink/reparse
+/// parent directories, and symlink/reparse/directory targets; stages via a randomized
+/// `create_new(true)` sibling temp file instead of a predictable `<stem>.tmp`.
+fn write_reply_file_safely(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    let raw = path.to_string_lossy();
+    if raw.starts_with(r"\\") {
+        return Err(Error::new(ErrorKind::InvalidInput, "Refusing UNC or device reply path."));
+    }
+    if path.file_name().is_none() {
+        return Err(Error::new(ErrorKind::InvalidInput, "Reply path has no file name."));
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Reply path has no parent directory."))?;
+    let parent_meta = fs::symlink_metadata(parent)?;
+    if is_symlink_or_reparse(parent) || !parent_meta.file_type().is_dir() {
+        return Err(Error::new(ErrorKind::PermissionDenied, "Refusing reply parent that is not a real directory."));
+    }
+    if let Ok(target_meta) = fs::symlink_metadata(path) {
+        if is_symlink_or_reparse(path) || !target_meta.file_type().is_file() {
+            return Err(Error::new(ErrorKind::PermissionDenied, "Refusing reply target that is not a regular file."));
+        }
+    }
+
+    let nonce = random_reply_nonce().map_err(|msg| Error::new(ErrorKind::Other, msg))?;
+    let tmp = parent.join(format!(".reply-{}-{nonce}.tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(content.as_bytes())?;
+        file.flush()?;
+        drop(file);
+        if let Ok(target_meta) = fs::symlink_metadata(path) {
+            if is_symlink_or_reparse(path) || !target_meta.file_type().is_file() {
+                return Err(Error::new(ErrorKind::PermissionDenied, "Refusing reply target that is not a regular file."));
+            }
+        }
+        fs::rename(&tmp, path)
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
 }
 
 /// Text without account names and folders of this PC.
@@ -513,9 +652,10 @@ fn run_kit_elevated(build: &str, console: CliKitConsole, mcp: bool) -> i32 {
     };
     let runs_dir = app_data_dir().join("runs");
     let _ = fs::create_dir_all(&runs_dir);
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let reply_path = runs_dir.join(format!("elevate-{}-{stamp}.reply", std::process::id()));
-    let _ = fs::remove_file(&reply_path);
+    let (slot_dir, reply_path) = match create_reply_slot(&runs_dir, "elevate-kit") {
+        Ok(pair) => pair,
+        Err(err) => return answer(Err(refusal(INTERNAL, "start_failed", &err))),
+    };
 
     let arg_line = elevated_kit_args(build, console, mcp, &reply_path)
         .iter()
@@ -539,9 +679,13 @@ fn run_kit_elevated(build: &str, console: CliKitConsole, mcp: bool) -> i32 {
 
     let output = match launcher.output() {
         Ok(output) => output,
-        Err(err) => return answer(Err(refusal(INTERNAL, "start_failed", &err.to_string()))),
+        Err(err) => {
+            cleanup_reply_slot(&slot_dir, &reply_path);
+            return answer(Err(refusal(INTERNAL, "start_failed", &err.to_string())));
+        }
     };
     if !output.status.success() {
+        cleanup_reply_slot(&slot_dir, &reply_path);
         return answer(Err(refusal(
             REFUSED,
             "elevation_cancelled",
@@ -551,8 +695,8 @@ fn run_kit_elevated(build: &str, console: CliKitConsole, mcp: bool) -> i32 {
 
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
-        if let Ok(text) = fs::read_to_string(&reply_path) {
-            let _ = fs::remove_file(&reply_path);
+        if let Some(text) = read_reply_file_safely(&reply_path) {
+            cleanup_reply_slot(&slot_dir, &reply_path);
             let mut lines = text.lines();
             let exit = lines.next().and_then(|line| line.trim().parse::<i32>().ok()).unwrap_or(INTERNAL);
             if let Some(json_line) = lines.next() {
@@ -569,7 +713,7 @@ fn run_kit_elevated(build: &str, console: CliKitConsole, mcp: bool) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = fs::remove_file(&reply_path);
+    cleanup_reply_slot(&slot_dir, &reply_path);
     answer(Err(refusal(INTERNAL, "start_failed", "The elevated Activity Kit did not reply in time. Check `meridian-cli status`.")))
 }
 
@@ -994,6 +1138,46 @@ mod tests {
         assert_eq!(lines.next(), Some("0"));
         let parsed: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
         assert_eq!((&parsed["run_id"], &parsed["console"]), (&json!("r1"), &json!("both")));
+    }
+
+    #[test]
+    fn answer_to_does_not_clobber_predictable_tmp_sibling() {
+        let dir = build_repairs::ScratchFolder::new("cli-reply-tmp").unwrap();
+        let reply = dir.0.join("out.reply");
+        let predictable_tmp = reply.with_extension("tmp");
+        fs::write(&predictable_tmp, "untouched sentinel").unwrap();
+
+        let exit = answer_to(Some(&reply), Ok(started("r2", "slug", "Name", "both")));
+        assert_eq!(exit, 0);
+        assert_eq!(fs::read_to_string(&predictable_tmp).unwrap(), "untouched sentinel");
+        assert!(fs::read_to_string(&reply).unwrap().contains("r2"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn answer_to_refuses_symlink_target_and_symlink_parent() {
+        use std::os::unix::fs::symlink;
+
+        let dir = build_repairs::ScratchFolder::new("cli-reply-symlink").unwrap();
+        let victim = dir.0.join("victim.txt");
+        fs::write(&victim, "keep me").unwrap();
+
+        // Symlink target
+        let target_link = dir.0.join("reply-link.txt");
+        symlink(&victim, &target_link).unwrap();
+        assert!(write_reply_file_safely(&target_link, "overwrite").is_err());
+        let _ = answer_to(Some(&target_link), Ok(started("r3", "slug", "Name", "both")));
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep me");
+
+        // Symlink parent directory
+        let real_sub = dir.0.join("real-sub");
+        fs::create_dir(&real_sub).unwrap();
+        let link_sub = dir.0.join("link-sub");
+        symlink(&real_sub, &link_sub).unwrap();
+        let through_link = link_sub.join("reply.txt");
+        assert!(write_reply_file_safely(&through_link, "overwrite").is_err());
+        assert!(!real_sub.join("reply.txt").exists());
+        assert!(create_reply_slot(&link_sub, "elevate-test").is_err());
     }
 
     /// From a shell without administrator rights an elevated copy does the kit run. The command that was typed

@@ -704,12 +704,7 @@ fn parse_heap_helper_reply(text: &str) -> Option<(i32, Value)> {
 
 #[cfg(windows)]
 fn run_elevated_heap_helper(cli: &Path, exe: &str, mb: u32) -> Result<Option<Value>, String> {
-    let reply_path = std::env::temp_dir().join(format!(
-        "meridian-heap-reply-{}-{}.txt",
-        std::process::id(),
-        next_id()
-    ));
-    let _ = fs::remove_file(&reply_path);
+    let (slot_dir, reply_path) = crate::cli::create_reply_slot(&std::env::temp_dir(), "meridian-heap-reply")?;
     let reply_text = display_path(&reply_path);
     let arg_line = format!(
         "heap set --exe {} --mb {} --reply-file {}",
@@ -727,9 +722,15 @@ fn run_elevated_heap_helper(cli: &Path, exe: &str, mb: u32) -> Result<Option<Val
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let output = launcher.output().map_err(|err| format!("Could not start the UAC prompt: {}", err))?;
-    let reply_raw = fs::read_to_string(&reply_path).ok();
-    let _ = fs::remove_file(&reply_path);
+    let output = match launcher.output() {
+        Ok(output) => output,
+        Err(err) => {
+            crate::cli::cleanup_reply_slot(&slot_dir, &reply_path);
+            return Err(format!("Could not start the UAC prompt: {}", err));
+        }
+    };
+    let reply_raw = crate::cli::read_reply_file_safely(&reply_path);
+    crate::cli::cleanup_reply_slot(&slot_dir, &reply_path);
     if let Some(raw) = reply_raw.as_deref() {
         if let Some((code, payload)) = parse_heap_helper_reply(raw) {
             if code == 0 && payload.get("ok").and_then(Value::as_bool) == Some(true) {
