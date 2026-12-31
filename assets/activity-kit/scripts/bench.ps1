@@ -333,7 +333,11 @@ $extra = @(foreach ($e in $ExtraEnv) {
 # The same again for launchers that clear their own variables first: launch_env.ps1 applies these last.
 if ($ExtraEnv.Count) { $env:BENCH_ENV = $ExtraEnv -join ';'; $extra += 'BENCH_ENV' }
 if ($Console) { $env:BENCH_CONSOLE = $Console; $extra += 'BENCH_CONSOLE' }
-$launcher = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $Play + '"') `
+$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if ($Play -match '["\r\n\0]' -or -not (Test-Path -LiteralPath $Play -PathType Leaf)) {
+    throw "Refusing invalid play script path: $Play"
+}
+$launcher = Start-Process -FilePath $psExe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $Play + '"') `
     -RedirectStandardOutput "$Out\$Tag.stdout.log" -RedirectStandardError "$Out\$Tag.stderr.log" -PassThru -WindowStyle Hidden
 $null = $launcher.Handle   # keeps ExitCode readable after the launcher exits
 Remove-Item "Env:$DataEnv"
@@ -356,7 +360,7 @@ while (-not $p -and ((Get-Date) - $start).TotalSeconds -lt $StartTimeout) {
 }
 if (-not $p) {
     # (12-09) close the launcher and anything it started, so a late game start can't run on into the next bench.
-    if (-not $launcher.HasExited) { $null = Invoke-HiddenProcess -FilePath 'taskkill' -Arguments @('/PID', [string]$launcher.Id, '/T', '/F') -TimeoutMs 5000 }
+    if (-not $launcher.HasExited) { $null = Invoke-HiddenProcess -FilePath (Join-Path $env:SystemRoot 'System32\taskkill.exe') -Arguments @('/PID', [string]$launcher.Id, '/T', '/F') -TimeoutMs 5000 }
     Get-Process $Proc -ErrorAction SilentlyContinue | Stop-Process -Force
     Clear-OrphanBenchEtwSessions | Out-Null
     # The launcher's window is hidden, so print what it wrote: this output reaches Dora's live console.

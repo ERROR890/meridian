@@ -137,22 +137,54 @@ function Test-NvidiaGpuPresent {
     return [bool](Get-Command 'nvidia-smi.exe' -ErrorAction SilentlyContinue)
 }
 function Find-NvidiaProfileInspector {
+    $toolsDir = Join-Path $Kit 'tools'
+    if (-not (Test-Path -LiteralPath $toolsDir -PathType Container)) { return $null }
+    $toolsItem = Get-Item -LiteralPath $toolsDir -Force -ErrorAction SilentlyContinue
+    if (-not $toolsItem -or ($toolsItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+    $toolsRoot = (Resolve-Path -LiteralPath $toolsDir -ErrorAction SilentlyContinue).Path
+    if (-not $toolsRoot) { return $null }
+    $toolsPrefix = $toolsRoot.TrimEnd('\') + '\'
+    $isSafeInTools = {
+        param([string]$Candidate)
+        try {
+            if (-not $Candidate -or -not (Test-Path -LiteralPath $Candidate -PathType Leaf)) { return $null }
+            $resolved = (Resolve-Path -LiteralPath $Candidate -ErrorAction Stop).Path
+            if (-not $resolved.StartsWith($toolsPrefix, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+            $cur = Get-Item -LiteralPath $resolved -Force -ErrorAction Stop
+            while ($cur) {
+                if ($cur.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
+                if ($cur.FullName.Equals($toolsRoot, [StringComparison]::OrdinalIgnoreCase)) { return $resolved }
+                $cur = if ($cur -is [IO.FileInfo]) { $cur.Directory } else { $cur.Parent }
+            }
+            return $null
+        } catch {
+            return $null
+        }
+    }
     $candidates = @(
-        (Join-Path $Kit 'tools\nvidiaProfileInspector.exe'),
-        (Join-Path $Kit 'tools\NVIDIA Profile Inspector\nvidiaProfileInspector.exe'),
-        (Join-Path $Kit 'tools\nvidiaProfileInspector\nvidiaProfileInspector.exe'),
-        (Join-Path $Kit 'tools\NPI\nvidiaProfileInspector.exe'),
-        (Join-Path $Kit '..\..\tools\nvidiaProfileInspector.exe'),
-        (Join-Path $Kit '..\..\tools\nvidiaProfileInspector\nvidiaProfileInspector.exe'),
-        (Join-Path $PSScriptRoot '..\..\..\tools\nvidiaProfileInspector.exe')
+        (Join-Path $toolsRoot 'nvidiaProfileInspector.exe'),
+        (Join-Path $toolsRoot 'NVIDIA Profile Inspector\nvidiaProfileInspector.exe'),
+        (Join-Path $toolsRoot 'nvidiaProfileInspector\nvidiaProfileInspector.exe'),
+        (Join-Path $toolsRoot 'NPI\nvidiaProfileInspector.exe')
     )
     foreach ($c in $candidates) {
-        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return (Resolve-Path -LiteralPath $c).Path }
+        $safe = & $isSafeInTools $c
+        if ($safe) { return $safe }
     }
-    $toolsDir = Join-Path $Kit 'tools'
-    if (Test-Path -LiteralPath $toolsDir -PathType Container) {
-        $found = Get-ChildItem -LiteralPath $toolsDir -Recurse -Filter 'nvidiaProfileInspector.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($found) { return $found.FullName }
+    # Breadth-first scan inside $toolsRoot without descending through reparse points.
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue($toolsRoot)
+    while ($queue.Count -gt 0) {
+        $curDir = $queue.Dequeue()
+        foreach ($entry in @(Get-ChildItem -LiteralPath $curDir -Force -ErrorAction SilentlyContinue)) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($entry.PSIsContainer) {
+                $queue.Enqueue($entry.FullName)
+            } elseif ($entry.Name -ieq 'nvidiaProfileInspector.exe') {
+                $safe = & $isSafeInTools $entry.FullName
+                if ($safe) { return $safe }
+            }
+        }
     }
     return $null
 }

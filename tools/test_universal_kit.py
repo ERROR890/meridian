@@ -220,6 +220,22 @@ class LinuxRun(Folder):
         self.assertIn("MangoHud wrote no log", linux_run.write_frames(self.dir, 1.0, 10, self.dir / "a.frames.csv"))
         self.assertIn("never reached", linux_run.write_frames(self.dir, None, 10, self.dir / "a.frames.csv"))
 
+    def test_cmd_quote_rejects_quotes_and_controls(self):
+        self.assertEqual(linux_run._cmd_quote("--flag"), "--flag")
+        self.assertEqual(linux_run._cmd_quote(r"Z:\games\game.exe"), r"Z:\games\game.exe")
+        self.assertEqual(linux_run._cmd_quote("with space"), '"with space"')
+        self.assertEqual(linux_run._cmd_quote("100%"), '"100%%"')
+        self.assertEqual(linux_run._cmd_quote("dir with space\\"), '"dir with space\\\\"')
+        for bad in ('foo"&calc.exe', 'a"b', "a\nb", "a\rb", "a\x00b"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                linux_run._cmd_quote(bad)
+        with self.assertRaises(ValueError):
+            linux_run.wrap_proton_command(
+                ["/opt/proton/proton", "run", "/g/game.exe", 'arg"&calc.exe'],
+                self.dir / "out.log",
+                work_dir=self.dir,
+            )
+
     def test_tuning_is_removed_or_refused(self):
         env = {"PATH": "x", "DXVK_FRAME_RATE": "30", "PROTON_LOG": "1", "MANGOHUD_CONFIG": "fps_limit=30", "HOME": "h"}
         self.assertEqual(set(linux_run.clean_environment({}, env)), {"DXVK_FRAME_RATE", "PROTON_LOG", "MANGOHUD_CONFIG"})

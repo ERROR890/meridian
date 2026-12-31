@@ -70,12 +70,11 @@ _CMD_SAFE = re.compile(r"^[A-Za-z0-9_./:\\-]+$")
 def _cmd_quote(arg: str) -> str:
     """Quote an argument for a Windows .cmd script without altering simple flags or paths."""
     text = str(arg)
-    if any(ch in text for ch in ("\r", "\n", "\x00")):
-        raise ValueError("Refusing control character in Windows .cmd argument")
+    if any(ch in text for ch in ("\r", "\n", "\x00", '"')):
+        raise ValueError("Refusing control character or double quote in Windows .cmd argument")
     if text and _CMD_SAFE.match(text):
         return text
-    escaped = re.sub(r'(\\*)"', r'\1\1\\"', text)
-    escaped = re.sub(r'(\\+)$', r'\1\1', escaped)
+    escaped = re.sub(r'(\\+)$', r'\1\1', text)
     escaped = escaped.replace("%", "%%")
     return f'"{escaped}"'
 
