@@ -113,3 +113,23 @@ fn wrong_arguments_exit_with_4_and_help_names_every_form() {
         assert!(help.contains(word), "{word}: {help}");
     }
 }
+
+/// PresentMon records the way to each route too. The summary of a flight counts only the routes.
+#[test]
+fn a_flight_is_checked_against_the_frames_of_its_routes() {
+    let dir = Dir::new("route-window");
+    let row = |chain: &str, at: i64, ms: f64| format!("game.exe,42,{chain},DXGI,{at},{ms},8.0\n");
+    let mut csv = "Application,ProcessID,SwapChainAddress,PresentRuntime,CPUStartQPC,MsBetweenPresents,MsGPUBusy\n".to_string();
+    for at in 0..40 { csv += &row("0xA", 1000 + at * 100, if at < 20 { 100.0 } else { 10.0 }); }
+    csv += &row("0xB", 3050, 5.0);
+    dir.write("frames.csv", &csv);
+    dir.write("camera.log", "H 2 10000 20 1 10\nU 1 21 2 6 1\nP 3 2000\nP 4 3000\nP 5 3950\nU 2 21 2 6 1\nP 4 4000\nP 5 4950\n");
+    let freecam = dir.write("freecam.json", r#"{"complete": true, "measured": {"frames": 20, "fps": 100.0}}"#);
+    let run = dir.write("result.json", r#"{"status": "ok"}"#);
+    let (code, json, _) = audit(&["--freecam", &freecam, "--run", &run]);
+    assert_eq!((code, &json["checks"]["frames"]["count"]), (0, &json!(20)), "{json}");
+
+    let wrong = dir.write("freecam.json", r#"{"complete": true, "measured": {"frames": 41, "fps": 100.0}}"#);
+    let (code, json, _) = audit(&["--freecam", &wrong, "--run", &run]);
+    assert_eq!((code, &json["valid"]), (1, &json!(false)), "{json}");
+}

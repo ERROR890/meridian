@@ -28,6 +28,7 @@ mod appimage;
 mod background;
 mod flight_load;
 mod flight_points;
+mod route_frames;
 mod flight_report;
 mod freecam;
 mod flight_zip;
@@ -1501,7 +1502,7 @@ fn check_disk_guard(roots: &[PathBuf], baseline: u64, growth_limit_gb: f64, min_
 
 /// PowerShell that ends the programs in `roots` that started in the last `seconds`. Programs that were already
 /// open stay open, and so does Meridian. A program started through a short folder name reports that name, so
-/// `GetFullPath` expands it.
+/// `GetFullPath` expands it. A process that is ending can have no usable path: it is passed over, so that the others are still ended.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn stop_programs_script(roots: &[PathBuf], seconds: u64) -> String {
     let folders: Vec<String> = roots.iter()
@@ -1510,7 +1511,7 @@ fn stop_programs_script(roots: &[PathBuf], seconds: u64) -> String {
     format!(
         "$since = (Get-Date).AddSeconds(-{seconds}); $folders = @({}); \
          Get-Process | Where-Object {{ $_.Id -ne {} -and $_.Path -and $_.StartTime -ge $since }} | \
-         Where-Object {{ $file = [IO.Path]::GetFullPath($_.Path); @($folders | Where-Object {{ $file.StartsWith($_, 'OrdinalIgnoreCase') }}).Count }} | \
+         Where-Object {{ $file = try {{ [IO.Path]::GetFullPath($_.Path) }} catch {{ '' }}; @($folders | Where-Object {{ $file.StartsWith($_, 'OrdinalIgnoreCase') }}).Count }} | \
          Stop-Process -Force -ErrorAction SilentlyContinue",
         folders.join(", "),
         std::process::id()

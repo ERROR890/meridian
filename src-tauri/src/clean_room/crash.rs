@@ -88,10 +88,17 @@ fn advisor_line(line: &str) -> bool {
     upper.contains("CAN CAUSE") || upper.contains("MAY CAUSE") || upper.contains("[ADVISOR]")
 }
 
+/// States what the PC has or how a driver behaves. It does not say that anything failed in this run.
+fn describes_only(line: &str) -> bool {
+    let upper = line.to_ascii_uppercase();
+    let limit_failed = ["EXCEED", "REACHED", "HIT", "FAIL"].iter().any(|word| upper.contains(word));
+    (upper.contains("COMMIT LIMIT") && !limit_failed) || upper.contains("RUN OUT OF MEMORY")
+}
+
 fn fatal_records(log: &str) -> Vec<String> {
     strip_ansi(log)
         .lines()
-        .filter(|line| !advisor_line(line))
+        .filter(|line| !advisor_line(line) && !describes_only(line))
         .map(str::to_string)
         .collect()
 }

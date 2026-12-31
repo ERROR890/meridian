@@ -670,3 +670,29 @@ fn shadow_live_probe_falls_back_when_nothing_is_supplied() {
     let hold = ShadowLiveProbe.probe(&IoBudget::default()).unwrap_err();
     assert_eq!(hold.code, "live_probe_unlinked");
 }
+
+#[test]
+fn startup_facts_are_no_memory_failure() {
+    let facts = "memory  32372 MB of RAM; commit limit 65140 MB (RAM and page file)\n\
+                 shaders (-Od), for the compiler (drivers 610-617 run out of memory on the -O3 one)\n";
+    let classify = |log: &str, runner: i32, game: i64| {
+        classify_run(&RunObservation {
+            log,
+            frames_csv: Some(good_csv()),
+            frames_were_shown: true,
+            game_exit_code: Some(game),
+            runner_exit_code: Some(runner),
+            watchdog_fired: false,
+            shader_prep_stuck: false,
+            hook_named: false,
+        })
+        .class
+    };
+    assert_eq!(classify(facts, 0, 0), CrashClass::None);
+    // A failed run is not blamed on memory by them either, but by a real failure still.
+    assert_eq!(classify(facts, 4, 1), CrashClass::Unclassified);
+    let failed = format!("{facts}allocation failed: commit limit reached\n");
+    assert_eq!(classify(&failed, 4, 1), CrashClass::ResourceExhaustion);
+    // The game may exit with 0 after it lost the device. Without a finished route that is still a failure.
+    assert_eq!(classify("device removed while checking fences\n", 1, 0), CrashClass::DeviceOrDriverLoss);
+}

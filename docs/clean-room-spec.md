@@ -157,7 +157,7 @@ Normalization:
 
 1. Strip ANSI escapes.
 2. Split into records. A record is one line, or one JSON progress object.
-3. Mark advisor or hint records as non-fatal. A line that only warns that a condition can cause a later fault is not itself a crash.
+3. Mark advisor or hint records as non-fatal. A line that only warns that a condition can cause a later fault is not itself a crash. Neither is a line that only states a size or limit of the PC, or how a driver behaves.
 4. Mark fatal records separately.
 5. Scrub user names, home paths, and machine names before an excerpt is stored.
 

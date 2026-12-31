@@ -19,6 +19,9 @@ mod pc_info;
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/receipt.rs"]
 mod receipt;
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/route_frames.rs"]
+mod route_frames;
 #[allow(dead_code, unused_imports)]
 #[path = "../../src-tauri/src/clean_room/mod.rs"]
 mod clean_room;
