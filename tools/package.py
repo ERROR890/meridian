@@ -117,6 +117,19 @@ def program_files(exe, top, old_name=False):
     return entries
 
 
+def release_name(version):
+    """The version in tags and file names. A hotfix vX.Y.Z.N has the version X.Y.Z+N inside the program, because
+    Cargo and the updater only take SemVer. The updater counts X.Y.Z+N as newer than X.Y.Z."""
+    return re.sub(r"^(\d+\.\d+\.\d+)\+(\d+)$", r"\1.\2", version)
+
+
+def check_runner_pair():
+    """The runner refuses every camera DLL but the one whose SHA-256 it carries."""
+    program, camera = (RUNNER_BUILD / name for name in RUNNER_PROGRAMS)
+    if hashlib.sha256(camera.read_bytes()).hexdigest().encode() not in program.read_bytes():
+        sys.exit(f"{program.name} does not carry the SHA-256 of {camera.name}. Build meridian-egui again; it builds both.")
+
+
 def build_release(exe, outdir, commit=None):
     kit_is_committed()
     if exe.name.lower() != "meridian-egui.exe":
@@ -127,7 +140,8 @@ def build_release(exe, outdir, commit=None):
         if re.search(rb"[A-Za-z]:[\\/]Users[\\/]", program.read_bytes(), re.I):
             sys.exit(f"{program.name} contains a home folder path. Build it with "
                      'RUSTFLAGS="--remap-path-prefix <home>\\.cargo=cargo".')
-    version = json.loads((REPO / "src-tauri" / "tauri.conf.json").read_text("utf-8"))["version"]
+    check_runner_pair()
+    version = release_name(json.loads((REPO / "src-tauri" / "tauri.conf.json").read_text("utf-8"))["version"])
     outdir.mkdir(parents=True, exist_ok=True)
     if commit:
         top = "Meridian INTERNAL TEST"
@@ -157,11 +171,11 @@ def build_manifest(zip_path, sig_path, outdir, notes="", beta=False):
     signature = sig_path.read_text("utf-8").strip()
     if not signature:
         sys.exit(f"{sig_path} is empty")
-    tag = f"v{version}"
+    tag = f"v{release_name(version)}"
     url = f"https://github.com/ERROR890/meridian/releases/download/{tag}/{zip_path.name}"
     manifest = {
         "version": version,
-        "notes": notes or f"Meridian {version}",
+        "notes": notes or f"Meridian {release_name(version)}",
         "pub_date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "platforms": {"windows-x86_64": {"signature": signature, "url": url}},
     }

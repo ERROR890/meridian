@@ -352,7 +352,7 @@ For a development launch without the Tauri CLI, run `cargo run -p meridian`. The
 
 ## Versioning and Releases
 
-Pre-release test builds keep the upcoming stable release number and advance only the pre-release suffix, for example `0.2.0-beta -> 0.2.0-rc1 -> 0.2.0-rc2 -> 0.2.0`. Keep the version synchronized in `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and the `meridian` entry in `Cargo.lock`.
+Pre-release test builds keep the upcoming stable release number and advance only the pre-release suffix, for example `0.2.0-beta -> 0.2.0-rc1 -> 0.2.0-rc2 -> 0.2.0`. Keep the version synchronized in `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and the `meridian` entry in `Cargo.lock`. A hotfix tag `vX.Y.Z.N` uses the SemVer version `X.Y.Z+N` in these files, and `X.Y.Z.N` in the names of the release files.
 
 Build the native Windows UI and companion tools with `cargo build --release --locked -p meridian-egui -p meridian --bins`.
 

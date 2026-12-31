@@ -106,7 +106,7 @@ jobs:
         run: |
           export RUSTFLAGS="--remap-path-prefix $HOME/.cargo=cargo --remap-path-prefix $GITHUB_WORKSPACE=meridian"
           npx --yes @tauri-apps/cli@2.13.1 build --bundles appimage -- --locked
-          version=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          version=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"].replace("+", "."))')
           mkdir out
           cp target/release/bundle/appimage/*.AppImage "out/Meridian-$version-linux-x86_64.AppImage"
           cp LICENSE CREDITS.md crates/meridian-egui/fonts/OFL-Inter.txt crates/meridian-egui/fonts/OFL-JetBrainsMono.txt out/

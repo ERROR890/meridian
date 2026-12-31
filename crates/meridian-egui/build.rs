@@ -98,10 +98,20 @@ fn main() {
         );
     };
     build_runner_step(&["--lib"], None);
-    let dll_bytes = fs::read(artifacts.join("release").join("runner_camera.dll"))
-        .expect("read built runner_camera.dll");
+    let dll = artifacts.join("release").join("runner_camera.dll");
+    let dll_bytes = fs::read(&dll).expect("read built runner_camera.dll");
     let dll_sha256 = sha256_hex(&dll_bytes);
     build_runner_step(&["--bin", "meridian-runner"], Some(&dll_sha256));
+    // The new hash makes Cargo link the DLL again, with other bytes. Put back the DLL that the exe expects.
+    if fs::read(&dll).ok().as_deref() != Some(&dll_bytes[..]) {
+        fs::write(&dll, &dll_bytes).expect("restore runner_camera.dll");
+    }
+    let exe = fs::read(artifacts.join("release").join("meridian-runner.exe"))
+        .expect("read built meridian-runner.exe");
+    assert!(
+        exe.windows(dll_sha256.len()).any(|part| part == dll_sha256.as_bytes()),
+        "meridian-runner.exe does not carry the SHA-256 of runner_camera.dll"
+    );
     for name in ["meridian-runner.exe", "runner_camera.dll"] {
         stage(&artifacts.join("release").join(name), &bundle.join(name));
     }

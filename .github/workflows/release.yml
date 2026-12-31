@@ -39,12 +39,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { $env:GITHUB_REF_NAME }
-          if ($tag -notmatch '^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
-            throw "Tag '$tag' is not a valid release tag (expected vX.Y.Z or vX.Y.Z-prerelease)."
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+(?:\.\d+|-[0-9A-Za-z.-]+)?)$') {
+            throw "Tag '$tag' is not a valid release tag (expected vX.Y.Z, vX.Y.Z.N or vX.Y.Z-prerelease)."
           }
           $tagVersion = $Matches[1]
+          # A hotfix tag vX.Y.Z.N has the SemVer version X.Y.Z+N inside the program.
+          $semver = $tagVersion -replace '^(\d+\.\d+\.\d+)\.(\d+)$', '$1+$2'
           $confVersion = (Get-Content -Raw 'src-tauri/tauri.conf.json' | ConvertFrom-Json).version
-          if ($confVersion -cne $tagVersion) {
+          if ($confVersion -cne $semver) {
             throw "Tag '$tag' does not match src-tauri/tauri.conf.json version '$confVersion'."
           }
           $isPrerelease = if ($tagVersion.Contains('-')) { 'true' } else { 'false' }
@@ -101,6 +103,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "meridian-audit.exe --help exited $LASTEXITCODE" }
           & (Join-Path $appDir 'meridian-cli.exe') --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "meridian-cli.exe --help exited $LASTEXITCODE" }
+          # The runner refuses every camera DLL but the one whose SHA-256 it carries.
+          $dllHash = (Get-FileHash -Algorithm SHA256 (Join-Path $appDir 'runner\runner_camera.dll')).Hash.ToLowerInvariant()
+          $runnerBytes = [System.IO.File]::ReadAllBytes((Join-Path $appDir 'runner\meridian-runner.exe'))
+          if (-not [System.Text.Encoding]::Latin1.GetString($runnerBytes).Contains($dllHash)) {
+            throw "meridian-runner.exe does not carry the SHA-256 of the packaged runner_camera.dll ($dllHash)."
+          }
           Remove-Item -LiteralPath $smokeDir -Recurse -Force
 
       - name: Install locked signer dependencies
