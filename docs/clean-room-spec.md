@@ -157,7 +157,7 @@ Normalization:
 
 1. Strip ANSI escapes.
 2. Split into records. A record is one line, or one JSON progress object.
-3. Mark advisor or hint records as non-fatal. A line that only warns that a condition can cause a later fault is not itself a crash.
+3. Mark advisor or hint records as non-fatal. A line that only warns that a condition can cause a later fault is not itself a crash. Neither is a line that only states a size or limit of the PC, or how a driver behaves.
 4. Mark fatal records separately.
 5. Scrub user names, home paths, and machine names before an excerpt is stored.
 
@@ -226,7 +226,7 @@ A new implementation may replace a legacy preflight or classifier module only wh
 1. The new module was written from this specification, not from the legacy tables.
 2. Every fixture in the matrix produces the expected class or preflight result.
 3. Current native receipts and `frames.csv` schemas are unchanged.
-4. Gate Rubric v3 verdicts on the existing native fixture set do not change, except where a legacy alias was already removed on purpose.
+4. Validity and crash results on the existing native fixture set do not change, except where a legacy alias was already removed on purpose.
 5. `KvReceipt` baseline checks still require exact console sizes and still treat `native_16` as card capability.
 6. Preflight stays read-only, bounded, and free of hardcoded launcher file-name lists.
 7. Advisor lines still cannot create a crash class.

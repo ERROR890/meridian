@@ -8,9 +8,11 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+pub(crate) use crate::route_frames::{frames_in, parse_frames, windows, Frame};
+use crate::route_frames::FRAME_COLUMN;
+
 /// The kit's name in the results. It must not be the Activity Kit's: the two are not compared with each other.
 const KIT: &str = "Freecam";
-const FRAME_COLUMN: &str = "MsBetweenPresents";
 /// Names of other files at the ZIP's root, which a zone must not take.
 const TAKEN: [&str; 9] = ["build-info", "pc-info", "run-info", "run_summary", "fair", "site", "gate_receipt", "freecam", "out-of-memory"];
 
@@ -36,22 +38,6 @@ const TEMPERATURE: usize = 11;
 const OTHER_CPU: usize = 12;
 const OTHER_GPU: usize = 13;
 const VALUES: usize = 14;
-
-pub(crate) struct Frames<'a> {
-    header: &'a str,
-    rows: Vec<Frame<'a>>,
-}
-
-pub(crate) struct Frame<'a> {
-    line: &'a str,
-    chain: &'a str,
-    program: &'a str,
-    pid: &'a str,
-    pub(crate) start: i64,
-    pub(crate) ms: f64,
-    /// Time in ms that the GPU worked on it. None when it was not measured.
-    pub(crate) gpu_busy: Option<f64>,
-}
 
 /// One zone of one round.
 struct Pass {
@@ -141,55 +127,6 @@ fn read_round(folder: &Path, warm: bool, flight: &Value, notes: &mut Vec<String>
 fn tag_name(name: &str, number: usize) -> String {
     let tag: String = name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
     if tag.is_empty() || TAKEN.contains(&tag.to_ascii_lowercase().as_str()) { format!("zone-{number}") } else { tag }
-}
-
-/// Ticks per second, and the first and last tick of each zone's route by the zone's number, from the runner's camera.log:
-/// `H <version> <ticks per second> ...`, `U <zone> ...` before each zone of a track, `P <phase> <tick>`. Phase 4 is the route.
-pub(crate) fn windows(log: &str) -> (i64, BTreeMap<usize, (i64, i64)>) {
-    let (mut ticks, mut zone, mut found) = (0, 1, BTreeMap::new());
-    let mut open: Option<i64> = None;
-    for line in log.lines() {
-        let mut words = line.split_ascii_whitespace();
-        match words.next() {
-            Some("H") => ticks = words.nth(1).and_then(|word| word.parse().ok()).unwrap_or(0),
-            Some("U") => zone = words.next().and_then(|word| word.parse().ok()).unwrap_or(zone),
-            Some("P") => {
-                let (phase, Some(at)) = (words.next(), words.next().and_then(|word| word.parse().ok())) else { continue };
-                if let Some(from) = open.take() { found.insert(zone, (from, at)); }
-                if phase == Some("4") { open = Some(at); }
-            }
-            _ => {}
-        }
-    }
-    if ticks <= 0 { found.clear(); }
-    (ticks, found)
-}
-
-pub(crate) fn parse_frames(text: &str) -> Option<Frames<'_>> {
-    let mut lines = text.trim_start_matches('\u{feff}').lines();
-    let header = lines.next()?;
-    let names: Vec<&str> = header.split(',').map(str::trim).collect();
-    let column = |name: &str| names.iter().position(|known| *known == name);
-    let (start, ms, chain) = (column("CPUStartQPC")?, column(FRAME_COLUMN)?, column("SwapChainAddress")?);
-    let (program, pid) = (column("Application")?, column("ProcessID")?);
-    let gpu = column("MsGPUBusy");
-    let rows = lines.filter_map(|line| {
-        let cells: Vec<&str> = line.split(',').map(str::trim).collect();
-        if cells.len() != names.len() { return None; }
-        let ms = cells[ms].parse::<f64>().ok().filter(|ms| ms.is_finite() && *ms > 0.0)?;
-        let gpu_busy = gpu.and_then(|at| cells[at].parse::<f64>().ok()).filter(|ms| ms.is_finite() && *ms >= 0.0);
-        Some(Frame { line, chain: cells[chain], program: cells[program], pid: cells[pid], start: cells[start].parse().ok()?, ms, gpu_busy })
-    }).collect();
-    Some(Frames { header, rows })
-}
-
-/// The frames that began within the route, of the swap chain with the most of them: the runner's own rule.
-pub(crate) fn frames_in<'a, 'b>(frames: &'b Frames<'a>, (from, to): (i64, i64)) -> Vec<&'b Frame<'a>> {
-    let inside: Vec<&Frame> = frames.rows.iter().filter(|frame| (from..=to).contains(&frame.start)).collect();
-    let mut chains: BTreeMap<&str, usize> = BTreeMap::new();
-    for frame in &inside { *chains.entry(frame.chain).or_default() += 1; }
-    let Some((most, _)) = chains.into_iter().max_by_key(|(_, count)| *count) else { return Vec::new() };
-    inside.into_iter().filter(|frame| frame.chain == most).collect()
 }
 
 pub(crate) fn parse_load(text: &str) -> Vec<Load> {

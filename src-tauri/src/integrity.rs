@@ -85,6 +85,17 @@ fn find_beside(base: &Path, name: &str) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+/// The frame times within the routes, by the `camera.log` beside `frames.csv`. None without a usable log.
+fn route_frame_times(frames_csv: &Path, text: &str) -> Option<Vec<f64>> {
+    let log = fs::read_to_string(find_beside(frames_csv, "camera.log")?).ok()?;
+    let (_, windows) = crate::route_frames::windows(&log);
+    if windows.is_empty() {
+        return None;
+    }
+    let frames = crate::route_frames::parse_frames(text)?;
+    Some(windows.values().flat_map(|window| crate::route_frames::frames_in(&frames, *window)).map(|frame| frame.ms).collect())
+}
+
 fn parse_frames_csv(path: &Path, expected_fps: Option<f64>, expected_samples: Option<u64>) -> Result<FramesInfo, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
     let mut lines = text.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty());
@@ -99,8 +110,10 @@ fn parse_frames_csv(path: &Path, expected_fps: Option<f64>, expected_samples: Op
         return Err("frames.csv has neither MsBetweenPresents nor frametime_ms column".to_string());
     };
 
+    // A flight's summary counts only the frames of its routes. The file also has those before, between and after them.
+    let on_route = if format == "presentmon" { route_frame_times(path, &text) } else { None };
     let mut frame_times: Vec<f64> = Vec::new();
-    for line in lines {
+    for line in lines.filter(|_| on_route.is_none()) {
         let cols: Vec<&str> = line.split(',').collect();
         if let Some(p_idx) = phase_idx {
             if let Some(phase) = cols.get(p_idx).map(|s| s.trim()) {
@@ -117,6 +130,10 @@ fn parse_frames_csv(path: &Path, expected_fps: Option<f64>, expected_samples: Op
                 frame_times.push(ms);
             }
         }
+    }
+
+    if let Some(times) = on_route {
+        frame_times = times;
     }
 
     if frame_times.is_empty() {
