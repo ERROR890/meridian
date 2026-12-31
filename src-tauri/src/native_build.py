@@ -20,8 +20,9 @@ if os.geteuid() == 0 or not re.fullmatch(r"https://[A-Za-z0-9][A-Za-z0-9.-]*(/[A
     sys.exit("Build as a standard user from an HTTPS repository.")
 if ref and not re.fullmatch(r"[a-zA-Z0-9_+@][a-zA-Z0-9_+@./-]*", ref):
     sys.exit("Invalid revision")
-os.environ["GIT_ALLOW_PROTOCOL"] = "https"
-if os.environ.get("MERIDIAN_CI_TRUST_FIXTURE") != "1":
+trusted_ci_fixture = os.environ.get("MERIDIAN_CI_TRUST_FIXTURE") == "1"
+os.environ["GIT_ALLOW_PROTOCOL"] = "https:file" if trusted_ci_fixture else "https"
+if not trusted_ci_fixture:
     subprocess.run(["zenity", "--question", "--default-cancel", "--no-markup",
                     "--text", f"Unverified community source: {url} ({ref})\nBuilding executes third-party code. Continue?"], check=True)
 base = Path(base).resolve()
