@@ -476,6 +476,16 @@ mod tests {
     /// The storm hits every window of this process.
     static ALONE: Mutex<()> = Mutex::new(());
 
+    /// Says that the test is over when it is dropped, so also when a check
+    /// fails. Without it the storm would go on and the test would never end.
+    struct Over<'a>(&'a AtomicBool);
+
+    impl Drop for Over<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, SeqCst);
+        }
+    }
+
     #[test]
     fn only_keys_with_the_focus_count() {
         let mut k = Keyboard::default();
@@ -600,6 +610,7 @@ mod tests {
         let over = AtomicBool::new(false);
         let sent = AtomicU64::new(0);
         std::thread::scope(|s| {
+            let _over = Over(&over);
             s.spawn(|| {
                 // SAFETY: a picture in memory, and messages without pointers.
                 unsafe {
@@ -636,7 +647,6 @@ mod tests {
                 }
                 assert_eq!(window.failed(), None);
             }
-            over.store(true, SeqCst);
         });
         assert!(sent.load(SeqCst) > 1000, "{sent:?}");
         assert!(windows().is_empty());
