@@ -956,6 +956,30 @@ def run_pass(entry: dict, root: Path, run_dir: Path, config: dict, code: str) ->
     if entry.get("larp_ini") and save_target:
         apply_larp_ini((root / save_target).resolve(), entry["larp_ini"])
 
+    enforced_ini = None
+    settings_sha256 = None
+    settings_tampered = None
+    if save_target and entry.get("fair_ini"):
+        save_path = (root / save_target).resolve()
+        sub = next((p for p in sorted(save_path.iterdir()) if p.is_dir()), None) if save_path.is_dir() else None
+        candidate = (sub or save_path) / "settings.ini"
+        if candidate.is_file():
+            enforced_ini = candidate
+            settings_sha256 = hashlib.sha256(candidate.read_bytes()).hexdigest()
+
+    def _check_settings_ini():
+        if not settings_sha256 or enforced_ini is None:
+            return None
+        if not enforced_ini.is_file():
+            return f"settings.ini was removed during {tag}"
+        try:
+            actual = hashlib.sha256(enforced_ini.read_bytes()).hexdigest()
+        except OSError as exc:
+            return f"settings.ini could not be read during {tag}: {exc}"
+        if actual != settings_sha256:
+            return f"settings.ini changed during {tag} (expected {settings_sha256}, got {actual})"
+        return None
+
     package_dir = (root / entry.get("package_dir", entry.get("cwd", "."))).resolve()
     before = snapshot(package_dir)
 
@@ -1238,6 +1262,10 @@ def run_pass(entry: dict, root: Path, run_dir: Path, config: dict, code: str) ->
                             input_error = str(exc)
                             print(f"input disabled: {input_error}", file=sys.stderr)
                             break
+            if settings_tampered is None:
+                settings_tampered = _check_settings_ini()
+                if settings_tampered:
+                    print(f"{tag}: {settings_tampered}", file=sys.stderr)
             time.sleep(max(0.0, 1.0 - (time.monotonic() - now)))
     except KeyboardInterrupt:
         end = "interrupted"
@@ -1336,6 +1364,15 @@ def run_pass(entry: dict, root: Path, run_dir: Path, config: dict, code: str) ->
     if guard.reason:
         summary["out_of_memory"] = guard.reason
         (run_dir / f"{tag}.OOM-KILL.txt").write_text(guard.report, encoding="ascii", errors="replace")
+    if settings_tampered is None:
+        settings_tampered = _check_settings_ini()
+        if settings_tampered:
+            print(f"{tag}: {settings_tampered}", file=sys.stderr)
+    if settings_sha256:
+        summary["settings_sha256"] = settings_sha256
+        summary["settings_enforced"] = settings_tampered is None
+        if settings_tampered:
+            summary["settings_tampered"] = settings_tampered
     if input_error:
         summary["input_error"] = input_error
     (run_dir / f"{tag}.json").write_text(json.dumps(summary, indent=4), encoding="ascii", errors="replace")

@@ -635,6 +635,7 @@ impl Flight {
 
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut stopped = false;
+        let mut settings_tampered: Option<String> = None;
         // Open up to the end: a closed stdin is not a stop for the backend, and `stop` is written to it.
         let mut stdin = child.stdin.take();
         let mut end_at = None::<Instant>;
@@ -642,6 +643,19 @@ impl Flight {
             tokio::select! {
                 result = child.wait() => break result.ok().and_then(|status| status.code()).unwrap_or(-1),
                 _ = tick.tick() => {
+                    if settings_tampered.is_none() {
+                        if let Some(expected) = &settings_sha256 {
+                            let (runs_dir_chk, settings_chk, expected_chk) = (runs_dir.clone(), settings.to_path_buf(), expected.clone());
+                            if let Some(reason) = tokio::task::spawn_blocking(move || verify_runtime_settings(&runs_dir_chk, &settings_chk, &expected_chk))
+                                .await
+                                .ok()
+                                .flatten()
+                            {
+                                log(&*self.sink, "stderr", format!("Freecam: {reason}"));
+                                settings_tampered = Some(reason);
+                            }
+                        }
+                    }
                     let (dir, backend) = (runs_dir.clone(), self.backend.clone());
                     let sample = tokio::task::spawn_blocking(move || {
                         let log = backend.live_log(&dir)?;
@@ -699,18 +713,18 @@ impl Flight {
         if let Some(meaning) = exit_note {
             log(&*self.sink, "stderr", format!("Freecam: {} ended with code {}. {}", self.backend.program(), exit, meaning));
         }
-        let settings_tampered = match &settings_sha256 {
-            Some(expected) => {
+        if settings_tampered.is_none() {
+            if let Some(expected) = &settings_sha256 {
                 let (runs_dir_chk, settings_chk, expected_chk) = (runs_dir.clone(), settings.to_path_buf(), expected.clone());
-                tokio::task::spawn_blocking(move || verify_runtime_settings(&runs_dir_chk, &settings_chk, &expected_chk))
+                if let Some(reason) = tokio::task::spawn_blocking(move || verify_runtime_settings(&runs_dir_chk, &settings_chk, &expected_chk))
                     .await
                     .ok()
                     .flatten()
+                {
+                    log(&*self.sink, "stderr", format!("Freecam: {reason}"));
+                    settings_tampered = Some(reason);
+                }
             }
-            None => None,
-        };
-        if let Some(reason) = &settings_tampered {
-            log(&*self.sink, "stderr", format!("Freecam: {reason}"));
         }
         let backend = self.backend.clone();
         let read = tokio::task::spawn_blocking(move || backend.read(&runs_dir, exit, exit_note)).await.map_err(|err| err.to_string())?;
@@ -752,7 +766,12 @@ impl Flight {
         summary["series"] = self.series.clone();
         let settings_source = measured.or(warmup);
         let settings_sha256 = settings_source.and_then(|f| f.settings_sha256.clone());
-        let settings_tampered = settings_source.and_then(|f| f.settings_tampered.clone());
+        let warmup_tampered = warmup.and_then(|f| f.settings_tampered.as_ref()).map(|r| format!("warm-up: {r}"));
+        let measured_tampered = measured.and_then(|f| f.settings_tampered.as_ref()).cloned();
+        let settings_tampered = match (warmup_tampered, measured_tampered) {
+            (Some(w), Some(m)) => Some(format!("{w}; {m}")),
+            (w, m) => m.or(w),
+        };
         let settings_enforced = settings_sha256.is_some() && settings_tampered.is_none();
         summary["settings_sha256"] = json!(settings_sha256);
         summary["settings_enforced"] = json!(settings_enforced);
@@ -836,7 +855,7 @@ impl Flight {
             if let Some(note) = freecam::qfv_note(&self.victory_env) {
                 checked.findings.push(audit::Finding { what: note.into(), evidence: String::new() });
             }
-            if let Some(reason) = &measured.settings_tampered {
+            if let Some(reason) = &settings_tampered {
                 checked.valid = false;
                 checked.findings.push(audit::Finding {
                     what: "settings.ini changed during the flight".into(),
@@ -852,7 +871,7 @@ impl Flight {
             receipt["comparable"] = summary["comparable"].clone();
             receipt["settings_sha256"] = summary["settings_sha256"].clone();
             receipt["settings_enforced"] = summary["settings_enforced"].clone();
-            if let Some(reason) = &measured.settings_tampered {
+            if let Some(reason) = &settings_tampered {
                 receipt["settings_tampered"] = json!(reason);
             }
             receipt["rules"] = self.switches["rules"].clone();
@@ -1801,5 +1820,44 @@ mod tests {
         fs::remove_file(live_title.join("settings.ini")).unwrap();
         let removed = verify_runtime_settings(&runs_dir, &settings_dir, &expected).expect("removal must fail");
         assert!(removed.contains("removed during the flight"));
+    }
+
+    #[test]
+    fn warmup_settings_tampering_invalidates_measured_receipt_and_summary() {
+        let dir = build_repairs::ScratchFolder::new("warmup-tamper").unwrap();
+        let flight = flight(&dir.0, Arc::new(Heard::default()), Arc::new(Pretend { tool: tool(), line: "echo" }));
+        let landed = flight.backend.read(Path::new(""), 0, None).unwrap();
+        let warmup = Flown {
+            report: Some(landed.report.clone()),
+            log: "readback #1: frame_rate=60\n".into(),
+            cut: Vec::new(),
+            exit_note: None,
+            guard_stop: None,
+            closest: Vec::new(),
+            settings_sha256: Some("a".repeat(64)),
+            settings_tampered: Some("settings.ini changed during the flight (expected aaa, got bbb)".into()),
+        };
+        let measured = Flown {
+            report: Some(landed.report),
+            log: "readback #1: frame_rate=60\n".into(),
+            cut: Vec::new(),
+            exit_note: None,
+            guard_stop: None,
+            closest: Vec::new(),
+            settings_sha256: Some("a".repeat(64)),
+            settings_tampered: None,
+        };
+        let folder = dir.0.join("run");
+        fs::create_dir_all(&folder).unwrap();
+        flight.save(&Console::S, &folder, "2027-01-01T10:00:00Z", Some(&warmup), Some(&measured), Some(true));
+        let read = |file: &str| serde_json::from_str::<Value>(&fs::read_to_string(folder.join(file)).unwrap()).unwrap();
+        let summary = read("freecam.json");
+        let receipt = read("gate_receipt.json");
+        assert_eq!(summary["settings_enforced"], json!(false));
+        assert_eq!(summary["comparable"], json!(false));
+        assert!(summary["settings_tampered"].as_str().unwrap().starts_with("warm-up: "));
+        assert_eq!(receipt["settings_enforced"], json!(false));
+        assert_eq!(receipt["comparable"], json!(false));
+        assert_eq!(summary["check"]["valid"], json!(false));
     }
 }
