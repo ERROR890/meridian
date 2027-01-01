@@ -156,6 +156,28 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn nested_engine_uses_repo_target_and_restores_environment() {
+        let dir = super::super::build_repairs::ScratchFolder::new("nested engine").unwrap();
+        let engine = dir.0.join("Engine");
+        std::fs::create_dir_all(&engine).unwrap();
+        std::fs::write(engine.join("Cargo.toml"), "[workspace]").unwrap();
+        let compile = r#"Write-Host "$pkg $locked $src -> $env:CARGO_TARGET_DIR"
+return 0"#;
+        let body = r#"
+$env:CARGO_TARGET_DIR = 'original'
+Invoke-Cargo $Kit leila log $true
+Invoke-Cargo $Kit nebula log $false
+New-Item -ItemType File -Path (Join-Path $Kit 'Cargo.toml') | Out-Null
+Invoke-Cargo $Kit root log $true"#;
+        let printed = run_helpers(&dir.0, compile, body);
+        for call in ["leila True", "nebula False"] {
+            assert!(printed.contains(&format!("{call} {} -> {}", engine.display(), dir.0.join("target").display())), "{printed}");
+        }
+        assert!(printed.contains(&format!("root True {} -> original", dir.0.display())), "{printed}");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn c11_retry_sets_the_flag_only_for_the_second_try() {
         let dir = super::super::build_repairs::ScratchFolder::new("c11 retry").unwrap();
         let compile = "if ($env:CFLAGS_x86_64_pc_windows_msvc) { Write-Host \"FLAGS=$env:CFLAGS_x86_64_pc_windows_msvc\"; return 0 }\n\

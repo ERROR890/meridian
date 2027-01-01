@@ -38,11 +38,14 @@ if ref and ref.lower() not in ("latest", "head"):
     subprocess.run(["git", "checkout", "--detach", ref], check=True)
 commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 subprocess.run(["git", "submodule", "update", "--init", "--recursive"], check=True)
+workspace = checkout
+if not (checkout / "Cargo.toml").is_file() and (checkout / "Engine" / "Cargo.toml").is_file():
+    workspace = checkout / "Engine"
 bins = {}
 # PengVIn is a workspace with multiple tools and plugins. Build just the runtime.
 package = ["--locked", "-p", "pengvin"] if url == f"https://oak.radicle.garden/{pengvin_id}.git" else []
 with subprocess.Popen(["cargo", "build", "--release", *package, "--target-dir", str(checkout / "target"),
-                       "--message-format=json-render-diagnostics"], stdout=subprocess.PIPE, text=True) as proc:
+                       "--message-format=json-render-diagnostics"], cwd=workspace, stdout=subprocess.PIPE, text=True) as proc:
     for line in proc.stdout:
         msg = json.loads(line)
         if msg.get("reason") == "compiler-artifact" and msg.get("executable") and "bin" in msg["target"]["kind"]:
