@@ -66,6 +66,22 @@ function Invoke-DoraNative([string]$src, [string]$pkg, [string]$blog, [bool]$loc
 
 # libdeflate stops with error C1189 on compilers that default to an older C. A second try asks for C11.
 function Invoke-Cargo([string]$src, [string]$pkg, [string]$blog, [bool]$locked) {
+    # Keep the kit's target\release paths stable while Cargo reads Engine's local config.
+    $engine = Join-Path $src 'Engine'
+    if ((Test-Path -LiteralPath (Join-Path $src 'Cargo.toml') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $engine 'Cargo.toml') -PathType Leaf)) {
+        return Invoke-DoraWorkspace $src $pkg $blog $locked
+    }
+    $previous = $env:CARGO_TARGET_DIR
+    try {
+        $env:CARGO_TARGET_DIR = Join-Path $src 'target'
+        Invoke-DoraWorkspace $engine $pkg $blog $locked
+    } finally {
+        $env:CARGO_TARGET_DIR = $previous
+    }
+}
+
+function Invoke-DoraWorkspace([string]$src, [string]$pkg, [string]$blog, [bool]$locked) {
     $nativeCode = Invoke-DoraNative $src $pkg $blog $locked
     if ($null -ne $nativeCode -and $nativeCode -ne 0) { return $nativeCode }
     Write-Host "       compiling $pkg ..."

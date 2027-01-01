@@ -133,10 +133,10 @@ fn copy_files(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A Cargo project at the top of the source, or one program per folder in `apps`.
+/// A Cargo project at the top of the source, in Engine, or one program per folder in `apps`.
 fn has_cargo_project(source: &Path) -> bool {
     let apps = fs::read_dir(source.join("apps")).into_iter().flatten().flatten().map(|app| app.path());
-    std::iter::once(source.to_owned()).chain(apps).any(|folder| folder.join("Cargo.toml").is_file())
+    [source.to_owned(), source.join("Engine")].into_iter().chain(apps).any(|folder| folder.join("Cargo.toml").is_file())
 }
 
 /// Some projects keep only notes in their repository and attach the source to each release. When the checkout
