@@ -163,6 +163,65 @@ struct Flown {
     guard_stop: Option<String>,
     /// Console values this build does not offer, so it flew with the closest ones.
     closest: Vec<freecam::Closest>,
+    /// Lowercase SHA-256 of the enforced `settings.ini` prepared before launch.
+    settings_sha256: Option<String>,
+    /// Non-empty if `<runs_dir>/data/<title>/settings.ini` changed or vanished mid-run.
+    settings_tampered: Option<String>,
+}
+
+/// Returns inherited environment variable names matching any of `prefixes` case-insensitively.
+fn prefix_env_names_to_clear<K: AsRef<std::ffi::OsStr>, V>(
+    vars: impl IntoIterator<Item = (K, V)>,
+    prefixes: &[String],
+) -> Vec<K> {
+    let prefixes: Vec<String> = prefixes
+        .iter()
+        .map(|p| p.trim().to_ascii_uppercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if prefixes.is_empty() {
+        return Vec::new();
+    }
+    vars.into_iter()
+        .filter_map(|(key, _)| {
+            let upper = key.as_ref().to_string_lossy().to_ascii_uppercase();
+            prefixes.iter().any(|p| upper.starts_with(p)).then_some(key)
+        })
+        .collect()
+}
+
+/// Lowercase SHA-256 of the enforced `settings.ini` prepared for a flight.
+fn enforced_settings_sha256(settings_dir: &Path) -> Option<String> {
+    let path = settings_dir.join("settings.ini");
+    if !path.is_file() {
+        return None;
+    }
+    let hash = sha256_file(&path).to_ascii_lowercase();
+    (!hash.is_empty()).then_some(hash)
+}
+
+/// Verifies that the runtime copy `<runs_dir>/data/<title>/settings.ini` still matches
+/// `expected_sha256` after the flight exits. Returns `Some(reason)` on mid-run tampering.
+fn verify_runtime_settings(runs_dir: &Path, settings_dir: &Path, expected_sha256: &str) -> Option<String> {
+    let data_dir = runs_dir.join("data");
+    if !data_dir.is_dir() {
+        return None;
+    }
+    let title = settings_dir.file_name()?;
+    let live = data_dir.join(title).join("settings.ini");
+    if !live.is_file() {
+        return Some(format!(
+            "settings.ini was removed during the flight ({})",
+            display_path(&live)
+        ));
+    }
+    let actual = sha256_file(&live).to_ascii_lowercase();
+    if actual.is_empty() || !actual.eq_ignore_ascii_case(expected_sha256) {
+        return Some(format!(
+            "settings.ini changed during the flight (expected {expected_sha256}, got {actual})"
+        ));
+    }
+    None
 }
 
 /// One console of a flight that is about to start.
@@ -446,6 +505,9 @@ impl Flight {
         command.current_dir(folder)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         family::clear_family_env_tokio(&mut command);
+        for name in prefix_env_names_to_clear(std::env::vars_os(), &self.prefixes) {
+            command.env_remove(name);
+        }
         // Not `std::env::vars`: it panics when any name or value is not valid Unicode, and that ended the flight's task.
         for (name, _) in std::env::vars_os().filter(|(name, _)| ["BENCH", "VIRAGE_"].iter().any(|p| name.to_string_lossy().to_ascii_uppercase().starts_with(p))) {
             command.env_remove(name);
@@ -541,6 +603,7 @@ impl Flight {
         };
         // It copies the save. In place, and the other tasks of this thread go to another one meanwhile.
         tokio::task::block_in_place(|| self.backend.prepare(&plan))?;
+        let settings_sha256 = tokio::task::block_in_place(|| enforced_settings_sha256(settings));
         let mut command = self.command(console, &plan, flight);
         if self.backend.stop_line().is_some() { command.stdin(std::process::Stdio::piped()); }
         let which = if warmup { "Warm-up" } else { "Measured" };
@@ -636,13 +699,32 @@ impl Flight {
         if let Some(meaning) = exit_note {
             log(&*self.sink, "stderr", format!("Freecam: {} ended with code {}. {}", self.backend.program(), exit, meaning));
         }
+        let settings_tampered = match &settings_sha256 {
+            Some(expected) => {
+                let (runs_dir_chk, settings_chk, expected_chk) = (runs_dir.clone(), settings.to_path_buf(), expected.clone());
+                tokio::task::spawn_blocking(move || verify_runtime_settings(&runs_dir_chk, &settings_chk, &expected_chk))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            None => None,
+        };
+        if let Some(reason) = &settings_tampered {
+            log(&*self.sink, "stderr", format!("Freecam: {reason}"));
+        }
         let backend = self.backend.clone();
         let read = tokio::task::spawn_blocking(move || backend.read(&runs_dir, exit, exit_note)).await.map_err(|err| err.to_string())?;
         let mut flown = read.map(|landed| {
-            Flown { report: Some(landed.report), log: landed.log, cut: landed.cut, exit_note: landed.exit_note, guard_stop: None, closest: Vec::new() }
+            Flown {
+                report: Some(landed.report), log: landed.log, cut: landed.cut, exit_note: landed.exit_note,
+                guard_stop: None, closest: Vec::new(), settings_sha256: settings_sha256.clone(), settings_tampered: settings_tampered.clone(),
+            }
         }).unwrap_or_else(|err| {
             if !self.aborted() { log(&*self.sink, "stderr", format!("Freecam: {}", err)); }
-            Flown { report: None, log: String::new(), cut: Vec::new(), exit_note, guard_stop: None, closest: Vec::new() }
+            Flown {
+                report: None, log: String::new(), cut: Vec::new(), exit_note, guard_stop: None, closest: Vec::new(),
+                settings_sha256, settings_tampered,
+            }
         });
         for note in cut_notes(&format!("{which} flight"), &flown.cut) { log(&*self.sink, "stderr", format!("Freecam: {note}")); }
         flown.guard_stop = guard_stop.lock().ok().and_then(|mut said| said.take());
@@ -668,6 +750,16 @@ impl Flight {
         summary["nvidia_heap"] = json!(self.nvidia_heap);
         summary["cancelled"] = json!(self.aborted());
         summary["series"] = self.series.clone();
+        let settings_source = measured.or(warmup);
+        let settings_sha256 = settings_source.and_then(|f| f.settings_sha256.clone());
+        let settings_tampered = settings_source.and_then(|f| f.settings_tampered.clone());
+        let settings_enforced = settings_sha256.is_some() && settings_tampered.is_none();
+        summary["settings_sha256"] = json!(settings_sha256);
+        summary["settings_enforced"] = json!(settings_enforced);
+        if let Some(reason) = &settings_tampered {
+            summary["settings_tampered"] = json!(reason);
+            summary["comparable"] = json!(false);
+        }
         // A flight of a series without its own warm-up builds on the one before it.
         let warm = match warmup {
             Some(flown) => {
@@ -744,6 +836,13 @@ impl Flight {
             if let Some(note) = freecam::qfv_note(&self.victory_env) {
                 checked.findings.push(audit::Finding { what: note.into(), evidence: String::new() });
             }
+            if let Some(reason) = &measured.settings_tampered {
+                checked.valid = false;
+                checked.findings.push(audit::Finding {
+                    what: "settings.ini changed during the flight".into(),
+                    evidence: reason.clone(),
+                });
+            }
             let cut: Vec<String> = warm.iter().flat_map(|warm| cut_notes("Warm-up flight", &warm.cut))
                 .chain(cut_notes("Measured flight", &measured.cut)).collect();
             let run_status = if report.is_some_and(|r| r.complete()) { "COMPLETED" } else { "FAILED" };
@@ -751,6 +850,11 @@ impl Flight {
             let mut receipt = checked.to_json(&run_dir, &memguard::utc_now_rfc3339(), run_status);
             receipt["closest_values"] = json!(measured.closest);
             receipt["comparable"] = summary["comparable"].clone();
+            receipt["settings_sha256"] = summary["settings_sha256"].clone();
+            receipt["settings_enforced"] = summary["settings_enforced"].clone();
+            if let Some(reason) = &measured.settings_tampered {
+                receipt["settings_tampered"] = json!(reason);
+            }
             receipt["rules"] = self.switches["rules"].clone();
             receipt["cut_logs"] = json!(cut);
             if crate::clean_room::shadow_enabled() {
@@ -1389,7 +1493,7 @@ mod tests {
         let flown = |cut: &[&str]| {
             let landed = flight.backend.read(Path::new(""), 0, None).unwrap();
             Flown { report: Some(landed.report), log: "readback #1: frame_rate=60\n".into(), cut: cut.iter().map(|name| name.to_string()).collect(),
-                exit_note: None, guard_stop: None, closest: Vec::new() }
+                exit_note: None, guard_stop: None, closest: Vec::new(), settings_sha256: None, settings_tampered: None }
         };
         let save = |name: &str, warmup: Option<&Flown>, measured: &Flown| {
             let folder = dir.0.join(name);
@@ -1658,5 +1762,44 @@ mod tests {
         assert_eq!(settings_prefixes(&work, "b", &missing, "vodka"), ["VODKA_"]);
         assert!(settings_prefixes(&work, "b", &missing, "unknown").is_empty());
         fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn prefix_env_clearing_strips_custom_and_family_prefixes() {
+        let vars = vec![
+            ("LARP_UPSCALER".to_string(), "dlss".to_string()),
+            ("larp_draw_scale".to_string(), "20%".to_string()),
+            ("CUSTOM_FRAME_GENERATION".to_string(), "4x".to_string()),
+            ("PATH".to_string(), "C:\\Windows".to_string()),
+        ];
+        let cleared = prefix_env_names_to_clear(vars, &["LARP_".into(), "CUSTOM_".into()]);
+        assert_eq!(cleared, vec!["LARP_UPSCALER", "larp_draw_scale", "CUSTOM_FRAME_GENERATION"]);
+    }
+
+    #[test]
+    fn runtime_settings_verification_catches_mid_run_edits_and_deletions() {
+        let dir = build_repairs::ScratchFolder::new("freecam-settings-verify").unwrap();
+        let settings_dir = dir.0.join("settings").join("7952987A");
+        fs::create_dir_all(&settings_dir).unwrap();
+        let canonical = "[picture]\nupscaler = default\ndraw_scale = default\n";
+        fs::write(settings_dir.join("settings.ini"), canonical).unwrap();
+        let expected = enforced_settings_sha256(&settings_dir).expect("expected sha256");
+        assert_eq!(expected.len(), 64);
+
+        let runs_dir = dir.0.join("measured");
+        let live_title = runs_dir.join("data").join("7952987A");
+        fs::create_dir_all(&live_title).unwrap();
+        fs::write(live_title.join("settings.ini"), canonical).unwrap();
+        assert_eq!(verify_runtime_settings(&runs_dir, &settings_dir, &expected), None);
+
+        // Mid-run edit (e.g. F10 menu or external tamper) is caught.
+        fs::write(live_title.join("settings.ini"), "[picture]\nupscaler = dlss\ndraw_scale = 20%\n").unwrap();
+        let tampered = verify_runtime_settings(&runs_dir, &settings_dir, &expected).expect("edit must fail");
+        assert!(tampered.contains("changed during the flight"));
+
+        // Mid-run deletion is caught.
+        fs::remove_file(live_title.join("settings.ini")).unwrap();
+        let removed = verify_runtime_settings(&runs_dir, &settings_dir, &expected).expect("removal must fail");
+        assert!(removed.contains("removed during the flight"));
     }
 }

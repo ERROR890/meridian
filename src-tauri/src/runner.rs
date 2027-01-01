@@ -193,8 +193,15 @@ impl FlightBackend for Runner {
         let data = plan.runs_dir.join(DATA);
         copy_tree(save, &data)?;
         let Some(settings) = &plan.title_settings else { return Ok(()) };
-        let (from, title) = (settings.join("storage"), data.join(settings.file_name().unwrap_or_default()));
+        let title = data.join(settings.file_name().unwrap_or_default());
+        let from = settings.join("storage");
         if from.is_dir() { copy_tree(&from, &title.join("storage"))?; }
+        let ini = settings.join("settings.ini");
+        if ini.is_file() {
+            fs::create_dir_all(&title).map_err(|e| format!("Cannot create {}: {e}", title.display()))?;
+            fs::copy(&ini, title.join("settings.ini"))
+                .map_err(|e| format!("Cannot copy {}: {e}", ini.display()))?;
+        }
         Ok(())
     }
 
@@ -468,5 +475,35 @@ mod tests {
         let mut summary = json!({"complete": true});
         runner().describe(&mut summary);
         assert_eq!(summary, json!({"complete": true, "comparable": true, "track": "pier", "zones": 1, "backend": "meridian-runner"}));
+    }
+
+    #[test]
+    fn prepare_overwrites_stale_settings_ini_in_data_folder() {
+        let dir = build_repairs::ScratchFolder::new("runner-prepare-settings").unwrap();
+        let save = dir.0.join("save");
+        let stale_title = save.join("7952987A");
+        fs::create_dir_all(&stale_title).unwrap();
+        fs::write(stale_title.join("settings.ini"), "[picture]\ndraw_scale = 20%\n").unwrap();
+
+        let settings = dir.0.join("enforced").join("7952987A");
+        fs::create_dir_all(&settings).unwrap();
+        let canonical = "[picture]\ndraw_scale = default\n";
+        fs::write(settings.join("settings.ini"), canonical).unwrap();
+
+        let runs_dir = dir.0.join("measured");
+        fs::create_dir_all(&runs_dir).unwrap();
+        let plan = freecam::Plan {
+            build_exe: dir.0.join("build.exe"),
+            game_exe: dir.0.join("game.exe"),
+            console: freecam::Console::S,
+            prefixes: vec!["LARP_".into()],
+            title_settings: Some(settings),
+            save: Some(save),
+            cache_dir: dir.0.join("cache"),
+            runs_dir: runs_dir.clone(),
+        };
+        runner().prepare(&plan).unwrap();
+        let live = fs::read_to_string(runs_dir.join(DATA).join("7952987A").join("settings.ini")).unwrap();
+        assert_eq!(live, canonical);
     }
 }
