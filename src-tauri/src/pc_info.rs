@@ -290,8 +290,8 @@ pub(crate) fn is_discrete_gpu_name(name: &str) -> bool {
         || lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| ["rtx", "gtx"].contains(&word))
 }
 
-/// `(name, memory MiB)` per line of an `nvidia-smi --query-gpu=name,memory.total,...` output.
-fn nvidia_smi_lines(text: Option<&str>) -> Vec<(String, Option<f64>)> {
+/// `(name, memory MiB, driver)` per line of an `nvidia-smi --query-gpu=name,memory.total,driver_version` output.
+fn nvidia_smi_entries(text: Option<&str>) -> Vec<(String, Option<f64>, Option<String>)> {
     let Some(text) = text else { return Vec::new() };
     text.lines().filter_map(|line| {
         let mut fields = line.split(',').map(str::trim);
@@ -299,8 +299,14 @@ fn nvidia_smi_lines(text: Option<&str>) -> Vec<(String, Option<f64>)> {
         let memory = fields.next()
             .and_then(|field| field.split_whitespace().next())
             .and_then(|number| number.parse::<f64>().ok());
-        Some((name, memory))
+        let driver = fields.next().filter(|driver| !driver.is_empty()).map(str::to_string);
+        Some((name, memory, driver))
     }).collect()
+}
+
+/// `(name, memory MiB)` per line of an `nvidia-smi --query-gpu=name,memory.total,...` output.
+fn nvidia_smi_lines(text: Option<&str>) -> Vec<(String, Option<f64>)> {
+    nvidia_smi_entries(text).into_iter().map(|(name, memory, _)| (name, memory)).collect()
 }
 
 /// Pick the adapter to report for a run, fail-closed. WMI list order is enumeration
@@ -316,6 +322,27 @@ pub(crate) fn pick_reported_gpu(gpus: &[Value], nvidia_smi: Option<&str>, hw_gpu
         .filter(|&index| gpu_is_candidate(&named(index)))
         .collect();
     if candidates.is_empty() {
+        // Older Linux dumps recorded raw PCI vendor IDs ("8086", "10de") in `gpus` while
+        // still capturing the real adapter in `nvidiaSmi` or `hw_gpu_name`. Recover from
+        // those records before falling back to raw/ambiguous `gpus` entries.
+        let smi_entries = nvidia_smi_entries(nvidia_smi);
+        if let Some(vram) = vram_mb.filter(|vram| *vram > 0.0) {
+            let matched: Vec<_> = smi_entries.iter().filter(|(_, memory, _)| {
+                memory.is_some_and(|memory| (memory - vram).abs() <= (memory * 0.06).max(64.0))
+            }).collect();
+            if let [(name, _, driver)] = matched.as_slice() {
+                return ReportedGpu::One(serde_json::json!({"name": name, "driver": driver}));
+            }
+        }
+        if let Some(name) = hw_gpu_name.map(str::trim).filter(|name| !name.is_empty() && !gpu_is_virtual(name)) {
+            let driver = smi_entries.iter()
+                .find(|(smi_name, _, _)| gpu_names_match(name, smi_name))
+                .and_then(|(_, _, driver)| driver.clone());
+            return ReportedGpu::One(serde_json::json!({"name": name, "driver": driver}));
+        }
+        if let [(name, _, driver)] = smi_entries.as_slice() {
+            return ReportedGpu::One(serde_json::json!({"name": name, "driver": driver}));
+        }
         return match gpus.len() {
             0 => ReportedGpu::None,
             1 => ReportedGpu::One(gpus[0].clone()),
@@ -498,5 +525,24 @@ mod tests {
         assert_eq!(value["presentMon"], json!(true));
         assert_eq!(value["kitDate"], json!("2026-12-19"));
         assert_eq!(value.as_object().map(|o| o.len()), Some(11));
+    }
+
+    #[test]
+    fn raw_linux_pci_vendor_ids_recover_gpu_from_nvidia_smi() {
+        let gpus = vec![
+            json!({"name": "8086", "driver": null}),
+            json!({"name": "8086", "driver": "3.0"}),
+            json!({"name": "10de", "driver": "620.85.02"}),
+            json!({"name": "10de", "driver": null}),
+        ];
+        let smi = "NVIDIA GeForce RTX 5060 Ti, 8151 MiB, 620.85.02";
+        assert_eq!(
+            pick_reported_gpu(&gpus, Some(smi), None, Some(8151.0)),
+            ReportedGpu::One(json!({"name": "NVIDIA GeForce RTX 5060 Ti", "driver": "620.85.02"}))
+        );
+        assert_eq!(
+            pick_reported_gpu(&gpus, Some(smi), None, None),
+            ReportedGpu::One(json!({"name": "NVIDIA GeForce RTX 5060 Ti", "driver": "620.85.02"}))
+        );
     }
 }

@@ -469,13 +469,21 @@ def pc_info(presentmon: str | None, kit_date: str | None = None):
         info["threads"] = psutil.cpu_count(logical=True)
         from universal_fairkit import gpu_inventory
         info["gpus"] = [{"name": item.get("model") or item.get("vendor_id"), "driver": item.get("driver_version")}
-                        for item in gpu_inventory()]
+                        for item in gpu_inventory() if item.get("model") or item.get("vendor_id")]
         info["os"] = linux_run.os_name()
         info["laptop"] = any(Path("/sys/class/power_supply").glob("BAT*")) if Path("/sys/class/power_supply").is_dir() else False
     if info.get("ramGb") is None:
         info["ramGb"] = round(psutil.virtual_memory().total / (1024 ** 3), 1)
     smi = command_output(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"], timeout=3)
     info["nvidiaSmi"] = smi.strip() if smi else None
+    if info["nvidiaSmi"] and not any(g.get("name") and len(str(g["name"])) > 4 for g in info["gpus"]):
+        parsed = []
+        for line in info["nvidiaSmi"].splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if parts and parts[0]:
+                parsed.append({"name": parts[0], "driver": parts[2] if len(parts) >= 3 and parts[2] else None})
+        if parsed:
+            info["gpus"] = parsed
     return info
 
 

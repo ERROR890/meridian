@@ -74,24 +74,71 @@ def gpu_inventory() -> list[dict]:
             except (ValueError, AttributeError):
                 pass
     elif sys.platform.startswith("linux"):
-        devices = []
-        for dev in sorted(Path("/sys/bus/pci/devices").glob("*")):
-            try:
-                vendor = (dev / "vendor").read_text().strip().lower()
-                if vendor not in {"0x1002", "0x10de", "0x8086"}:
-                    continue
-                device = (dev / "device").read_text().strip()
-                version_file = dev / "driver" / "module" / "version"
-                version = version_file.read_text().strip() if version_file.is_file() else None
-                devices.append({"vendor": vendor_from_id(vendor), "model": None,
-                                "vendor_id": vendor.removeprefix("0x"),
-                                "device_id": device.removeprefix("0x"),
-                                "driver_version": version})
-            except OSError:
-                continue
-        if devices:
-            return devices
+        smi = command_output(["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"], timeout=5)
+        lspci = command_output(["lspci"], timeout=5)
+        return _linux_gpu_inventory(Path("/sys/bus/pci/devices"), lspci, smi)
     return []
+
+
+def _vendor_from_name(name: str) -> str:
+    lower = name.lower()
+    if "nvidia" in lower or "geforce" in lower or "quadro" in lower:
+        return "nvidia"
+    if "amd" in lower or "radeon" in lower or "advanced micro devices" in lower:
+        return "amd"
+    if "intel" in lower:
+        return "intel"
+    return "unknown"
+
+
+def _linux_gpu_inventory(pci_root: Path, lspci_out: str | None, smi_out: str | None) -> list[dict]:
+    devices: list[dict] = []
+    has_nvidia_smi = False
+    if smi_out:
+        for line in smi_out.splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 1 and parts[0]:
+                driver = parts[2] if len(parts) >= 3 and parts[2] else None
+                devices.append({"vendor": "nvidia", "model": parts[0], "vendor_id": "10de",
+                                "device_id": None, "driver_version": driver})
+                has_nvidia_smi = True
+    if lspci_out:
+        display_classes = ("VGA compatible controller", "3D controller", "Display controller")
+        for line in lspci_out.splitlines():
+            if ": " not in line:
+                continue
+            head, name = line.split(": ", 1)
+            name = name.strip()
+            if not name or not any(head.endswith(kind) for kind in display_classes):
+                continue
+            vendor = _vendor_from_name(name)
+            if vendor == "nvidia" and has_nvidia_smi:
+                continue
+            vendor_id = {"nvidia": "10de", "amd": "1002", "intel": "8086"}.get(vendor)
+            devices.append({"vendor": vendor, "model": name, "vendor_id": vendor_id,
+                            "device_id": None, "driver_version": None})
+    if devices:
+        return devices
+    if not pci_root.is_dir():
+        return []
+    for dev in sorted(pci_root.glob("*")):
+        try:
+            cls = (dev / "class").read_text().strip().lower()
+            if not cls.startswith("0x03"):
+                continue
+            vendor = (dev / "vendor").read_text().strip().lower()
+            if vendor not in {"0x1002", "0x10de", "0x8086"}:
+                continue
+            device = (dev / "device").read_text().strip()
+            version_file = dev / "driver" / "module" / "version"
+            version = version_file.read_text().strip() if version_file.is_file() else None
+            devices.append({"vendor": vendor_from_id(vendor), "model": None,
+                            "vendor_id": vendor.removeprefix("0x"),
+                            "device_id": device.removeprefix("0x"),
+                            "driver_version": version})
+        except OSError:
+            continue
+    return devices
 
 
 def vendor_from_id(value: str | None) -> str | None:
