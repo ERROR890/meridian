@@ -1,6 +1,6 @@
 [package]
 name = "meridian-egui"
-version = "0.5.9-beta.1"
+version = "0.5.9-beta.2"
 description = "Meridian native egui front end"
 license = "AGPL-3.0-only"
 edition = "2021"
