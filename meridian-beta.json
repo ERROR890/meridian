@@ -1,11 +1,11 @@
 {
-  "version": "0.5.0-rc.2",
-  "notes": "Meridian 0.5.0-rc.2",
-  "pub_date": "2026-12-30T19:44:10Z",
+  "version": "0.5.9-beta.1",
+  "notes": "Meridian 0.5.9-beta.1",
+  "pub_date": "2027-01-02T12:41:02Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUb1N5VEZXS2NkbE5Nd1cybWFVYkRYTEI2L3d3UG9raGd6UDVjMnd6NFNYQmdHOFhNYUJya0xzalVYbXJWdVNzajB5bEpicGoxWk1kN0xzbE5NaDFWaDZOaXBDakNJMHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjU5Njc0CWZpbGU6TWVyaWRpYW4tMC41LjAtcmMuMi11cGRhdGUtd2luLXg2NC56aXAKK2dUUUxkTDhjZDlKdlQ2WW0wU2Nrd0hhUjNxVHhtZVlGaGFrQkRkTHRubnIvTzh2TmxmR1hVNGpxSEd5NG8rYUMyUm4vQjRtKzdYV1d3MlFmeGF1QXc9PQo=",
-      "url": "https://github.com/ERROR890/meridian/releases/download/v0.5.0-rc.2/Meridian-0.5.0-rc.2-update-win-x64.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUb1N5VEZXS2NkbE1qMHRlT0xFUHFPdlBVL05Mc2w2VGRmRm5zZ01uVytCZExicUo5cWZmTkpLSDNkNjdYZVUzRkhsTE1OR3MvQTRxNTV1d2xFWXB4R2l0cldkai9IOGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4ODkzNTIwCWZpbGU6TWVyaWRpYW4tMC41LjktYmV0YS4xLXVwZGF0ZS13aW4teDY0LnppcApJSGhmZ29CSFZzaUlRMlhPUy8xaVdoSGZrTjhXVUJaYlA2S3UzWUhOL3FUSG1tNzMxdTEyNzZ5RXE2SEQ2WXlQSG5NT3BHemwrNElRMlFlRzNnZVhEQT09Cg==",
+      "url": "https://github.com/ERROR890/meridian/releases/download/v0.5.9-beta.1/Meridian-0.5.9-beta.1-update-win-x64.zip"
     }
   }
 }
