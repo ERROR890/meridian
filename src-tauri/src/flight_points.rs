@@ -362,7 +362,14 @@ fn values_held(summary: &Value) -> Value {
     match summary["check"]["parity"]["status"].as_str() {
         Some("PASS") => json!(true),
         Some("FAIL") => json!(false),
-        _ => Value::Null,
+        _ => {
+            let has_readback = summary["settings"].as_object().is_some_and(|m| !m.is_empty());
+            match (has_readback, summary["check"]["valid"].as_bool()) {
+                (true, Some(true)) => json!(true),
+                (true, Some(false)) => json!(false),
+                _ => Value::Null,
+            }
+        }
     }
 }
 
@@ -544,6 +551,16 @@ mod tests {
         let run = made_json(&files, "run_summary.json");
         assert_eq!((&run["overallStatus"], &run["kit"], &run["console"], &run["consoleValuesHeld"]), (&json!("COMPLETED"), &json!("Freecam"), &json!("series-x"), &Value::Null));
         assert!(run.get("gateOverall").is_none());
+
+        let mut verified = summary();
+        verified["settings"] = json!({"resolution": "3840x2160", "taa": "2"});
+        verified["check"] = json!({"valid": true, "findings": []});
+        assert_eq!(values_held(&verified), json!(true));
+        verified["check"]["valid"] = json!(false);
+        assert_eq!(values_held(&verified), json!(false));
+        verified["settings"] = Value::Null;
+        verified["check"]["valid"] = json!(true);
+        assert_eq!(values_held(&verified), Value::Null);
         assert_eq!((&run["applied_nvidia_heap_mb"], &run["finishedUtc"]), (&json!(2048), &json!("2026-12-26T01:30:00Z")));
         assert_eq!(run["warnings"], json!([]));
         assert_eq!(run["passes"].as_array().unwrap().iter().map(|pass| (pass["pass"].as_str().unwrap(), pass["avgFps"].as_f64().unwrap(), pass["fg_enabled"].is_null())).collect::<Vec<_>>(), [("coast", 10.0, true), ("zone-2", 4.0, true)]);
