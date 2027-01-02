@@ -191,6 +191,11 @@ pub fn process_runs(pid: u32) -> Option<bool> {
     }
 }
 
+#[cfg(not(windows))]
+pub fn process_runs(pid: u32) -> Option<bool> {
+    Some(Path::new(&format!("/proc/{pid}")).exists())
+}
+
 /// Total and free RAM.
 pub fn ram_mb() -> Option<(u64, u64)> {
     memory_mb().map(|(total, free, _)| (total, free))
