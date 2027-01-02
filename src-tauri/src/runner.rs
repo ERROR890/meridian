@@ -7,6 +7,7 @@ use crate::freecam::{self, Pass, Report, Tool};
 use crate::routes::Route;
 
 const EXE: &str = "meridian-runner.exe";
+const CLEAN_ROOM_EXE: &str = "flight-runner.exe";
 /// The folder of one start below `Plan::runs_dir`. The runner wants it to be empty or missing.
 pub(crate) const OUT: &str = "run";
 /// The game's own saves and settings. `flight_zip` leaves a folder of this name out.
@@ -24,11 +25,27 @@ enum Job {
 }
 
 /// The runner in the `runner` folder beside Meridian, or in the folder of the setting `freecam_runner`.
+/// Prefers the clean-room `flight-runner.exe` package when complete, falling back to `meridian-runner.exe`.
 pub(crate) fn find_tool(project: &Value, program: Option<&Path>) -> Result<Tool, String> {
     let folder = match project["freecam_runner"].as_str().unwrap_or("").trim() {
         "" => program.and_then(Path::parent).map(|dir| dir.join("runner")).unwrap_or_default(),
         own => PathBuf::from(own),
     };
+    let clean_exe = folder.join(CLEAN_ROOM_EXE);
+    if clean_exe.is_file() {
+        let part = folder.join("flight_part.dll");
+        let cfg = folder.join("runner-config.json");
+        let pm = folder.join("PresentMon.exe");
+        #[cfg(target_os = "linux")]
+        let clean_required: [&Path; 3] = [&clean_exe, &part, &cfg];
+        #[cfg(not(target_os = "linux"))]
+        let clean_required: [&Path; 4] = [&clean_exe, &part, &cfg, &pm];
+        #[cfg(target_os = "linux")]
+        let _ = &pm;
+        if clean_required.iter().all(|p| p.is_file()) {
+            return Ok(Tool { exe: clean_exe, version: None, verified: false });
+        }
+    }
     let exe = folder.join(EXE);
     let dll = folder.join("runner_camera.dll");
     let pm = folder.join("tools").join("PresentMon.exe");
@@ -78,6 +95,10 @@ impl Runner {
         cfg!(target_os = "linux") && self.tool.exe.ends_with("libmeridian_camera.so")
     }
 
+    fn is_clean_room(&self) -> bool {
+        self.tool.exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(CLEAN_ROOM_EXE))
+    }
+
     /// The track or route in words, for the Live Console.
     pub(crate) fn what_flies(&self) -> String {
         match &self.job {
@@ -94,7 +115,11 @@ impl Runner {
 }
 
 impl FlightBackend for Runner {
-    fn program(&self) -> &'static str { if self.native() { "PengVIn native Freecam" } else { EXE } }
+    fn program(&self) -> &'static str {
+        if self.native() { "PengVIn native Freecam" }
+        else if self.is_clean_room() { CLEAN_ROOM_EXE }
+        else { EXE }
+    }
 
     fn tool(&self) -> &Tool { &self.tool }
 
@@ -168,6 +193,7 @@ impl FlightBackend for Runner {
                 .arg("--cache").arg(&plan.cache_dir).arg("--data").arg(plan.runs_dir.join(DATA)).arg("--out").arg(plan.runs_dir.join(OUT));
             for prefix in &plan.prefixes { command.arg("--prefix").arg(prefix); }
             if let Some(settings) = &plan.title_settings { command.arg("--settings").arg(settings.join("settings.ini")); }
+            if self.is_clean_room() { command.arg("--terms-accepted"); }
             command
         }
     }
@@ -260,7 +286,7 @@ impl FlightBackend for Runner {
 
     fn describe(&self, summary: &mut Value) {
         let Job::Fly(route) = &self.job else { return };
-        summary["backend"] = json!("meridian-runner");
+        summary["backend"] = json!(if self.is_clean_room() { "flight-runner" } else { "meridian-runner" });
         summary["track"] = json!(route.name);
         summary["zones"] = json!(route.zones);
         // Flights are compared per track or route (`track_sha256`), so every finished one counts.
@@ -505,5 +531,44 @@ mod tests {
         runner().prepare(&plan).unwrap();
         let live = fs::read_to_string(runs_dir.join(DATA).join("7952987A").join("settings.ini")).unwrap();
         assert_eq!(live, canonical);
+    }
+
+    #[test]
+    fn clean_room_flight_runner_is_preferred_and_gets_terms_accepted() {
+        let dir = build_repairs::ScratchFolder::new("runner-clean-room").unwrap();
+        let program = dir.0.join("Meridian.exe");
+        let project = json!({"build_dir": dir.0.join("work").to_string_lossy()});
+        fs::create_dir_all(dir.0.join("runner/tools")).unwrap();
+        // Legacy runner present: selected when flight-runner is absent.
+        for file in [EXE, "runner_camera.dll", "tools/PresentMon.exe"] {
+            fs::write(dir.0.join("runner").join(file), "MZ").unwrap();
+        }
+        assert_eq!(find_tool(&project, Some(&program)).unwrap().exe.file_name().unwrap(), EXE);
+
+        // Clean-room flight-runner present: preferred over legacy meridian-runner.
+        for file in [CLEAN_ROOM_EXE, "flight_part.dll", "runner-config.json", "PresentMon.exe"] {
+            fs::write(dir.0.join("runner").join(file), "MZ").unwrap();
+        }
+        let tool = find_tool(&project, Some(&program)).unwrap();
+        assert_eq!(tool.exe.file_name().unwrap(), CLEAN_ROOM_EXE);
+
+        let clean = Runner { tool, job: Job::Fly(route("pier", 1)) };
+        assert_eq!(clean.program(), CLEAN_ROOM_EXE);
+        let plan = freecam::Plan {
+            build_exe: "D:/b/victory.exe".into(),
+            game_exe: "D:/g/game.exe".into(),
+            console: freecam::Console::S,
+            prefixes: vec!["VICTORY_".into()],
+            title_settings: Some("D:/f/settings/7952987A".into()),
+            save: None,
+            cache_dir: "D:/c".into(),
+            runs_dir: "D:/f/measured".into(),
+        };
+        let args: Vec<String> = clean.command(&plan).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "--terms-accepted"), "expected --terms-accepted in {args:?}");
+
+        let mut summary = json!({"complete": true});
+        clean.describe(&mut summary);
+        assert_eq!(summary["backend"], "flight-runner");
     }
 }
