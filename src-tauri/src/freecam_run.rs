@@ -590,6 +590,12 @@ impl Flight {
             match value { Some(value) => command.env(name, value), None => command.env_remove(name) };
         }
         for (name, value) in &self.victory_env { command.env(name, value); }
+        if let Some(game_dir) = plan.game_exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            command.env("LARP_GAME_DIR", game_dir);
+            for prefix in &self.prefixes {
+                command.env(format!("{prefix}GAME_DIR"), game_dir);
+            }
+        }
         if let Some(dir) = &self.shader_replace { command.env("LARP_SHADER_REPLACE", dir); }
         command
     }
