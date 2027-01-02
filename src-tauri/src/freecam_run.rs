@@ -190,96 +190,78 @@ fn prefix_env_names_to_clear<K: AsRef<std::ffi::OsStr>, V>(
         .collect()
 }
 
-/// Returns the build executable's image name when it is a real build binary
-/// that should be verified closed after a flight ends.
-fn lingering_build_image(build_exe: &Path) -> Option<String> {
-    let name = build_exe.file_name()?.to_string_lossy().trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let lower = name.to_ascii_lowercase();
-    const IGNORED: [&str; 9] = [
-        "cmd.exe", "powershell.exe", "pwsh.exe", "sh", "bash", "echo", "true", "false", "meridian.exe",
-    ];
-    if IGNORED.contains(&lower.as_str()) {
-        return None;
-    }
-    Some(name)
-}
-
-#[cfg(any(windows, test))]
-fn tasklist_csv_has_image(output: &str, image: &str) -> bool {
-    output.lines().any(|line| {
-        let first = line.trim().split(',').next().unwrap_or("").trim().trim_matches('"');
-        first.eq_ignore_ascii_case(image)
-    })
-}
-
-#[cfg(windows)]
-fn is_image_running(image: &str) -> bool {
-    let filter = format!("IMAGENAME eq {image}");
-    let out = no_window(&mut std::process::Command::new(hw_meta::system_binary("tasklist.exe")))
-        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
-        .output();
-    match out {
-        Ok(o) => tasklist_csv_has_image(&String::from_utf8_lossy(&o.stdout), image),
-        Err(_) => false,
+/// Collects runner-owned descendant PIDs matching `tracked_names` (excluding `runner_pid` itself).
+fn collect_runner_owned_pids(
+    snapshot: &[memguard::ProcInfo],
+    runner_pid: u32,
+    tracked_names: &[String],
+    owned: &mut std::collections::BTreeSet<u32>,
+) {
+    for pid in memguard::tree_targets(snapshot, runner_pid, tracked_names) {
+        if pid != runner_pid {
+            owned.insert(pid);
+        }
     }
 }
 
-#[cfg(not(windows))]
-fn is_image_running(image: &str) -> bool {
-    std::process::Command::new("pgrep")
-        .args(["-x", image])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+/// Returns the subset of `owned` PIDs that are still running.
+fn alive_owned_pids(owned: &std::collections::BTreeSet<u32>) -> Vec<u32> {
+    owned
+        .iter()
+        .copied()
+        .filter(|&pid| memguard::process_runs(pid) == Some(true))
+        .collect()
 }
 
-/// Ensures no lingering build process from a finished warm-up or measured flight
-/// stays alive to overlap with the next run.
-fn ensure_build_closed(build_exe: &Path, which: &str, sink: &dyn EventSink) {
-    if !build_exe.is_file() {
-        return;
+/// Ensures every runner-owned descendant process from a finished warm-up or measured flight
+/// has exited before starting the next run. Never kills unrelated processes by image name.
+/// Returns `Err` if any runner-owned PID still refuses to exit after cleanup, stopping the next flight.
+fn ensure_runner_tree_closed(
+    runner_pid: Option<u32>,
+    tracked_names: &[String],
+    owned: &mut std::collections::BTreeSet<u32>,
+    which: &str,
+    sink: &dyn EventSink,
+) -> Result<(), String> {
+    if let Some(rpid) = runner_pid {
+        let snap = memguard::process_snapshot();
+        collect_runner_owned_pids(&snap, rpid, tracked_names, owned);
     }
-    let Some(image) = lingering_build_image(build_exe) else {
-        return;
-    };
-    if !is_image_running(&image) {
-        return;
+    let mut alive = alive_owned_pids(owned);
+    if alive.is_empty() {
+        return Ok(());
     }
     let grace_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < grace_deadline {
         std::thread::sleep(Duration::from_millis(500));
-        if !is_image_running(&image) {
-            return;
+        alive = alive_owned_pids(owned);
+        if alive.is_empty() {
+            return Ok(());
         }
     }
+    let pid_list = |pids: &[u32]| pids.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
     log(
         sink,
         "stderr",
-        format!("Freecam: {image} stayed open after the {which} flight ended; closing it before continuing."),
+        format!(
+            "Freecam: runner-owned process(es) stayed open after the {which} flight ended (PIDs: {}); closing them before continuing.",
+            pid_list(&alive)
+        ),
     );
-    #[cfg(windows)]
-    {
-        let _ = no_window(&mut std::process::Command::new(hw_meta::system_binary("taskkill.exe")))
-            .args(["/F", "/T", "/IM", &image])
-            .output();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = std::process::Command::new("pkill")
-            .args(["-9", "-x", &image])
-            .output();
-    }
+    let snap_before = memguard::process_snapshot();
+    let _ = memguard::kill_pids(&alive, &snap_before);
     let kill_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < kill_deadline {
         std::thread::sleep(Duration::from_millis(250));
-        if !is_image_running(&image) {
-            return;
+        alive = alive_owned_pids(owned);
+        if alive.is_empty() {
+            return Ok(());
         }
     }
+    Err(format!(
+        "Runner-owned process(es) did not close after the {which} flight (PIDs: {}); stopping so the next flight does not overlap.",
+        pid_list(&alive)
+    ))
 }
 
 /// Lowercase SHA-256 of the enforced `settings.ini` prepared for a flight.
@@ -725,6 +707,9 @@ impl Flight {
         let guard = child.id().map(|pid| self.watch_memory(pid, &runs_dir, guard_stop.clone()));
         let load = child.id().and_then(|pid| flight_load::Sampler::start(pid, &runs_dir));
 
+        let runner_pid = child.id();
+        let tracked_names = bench_game_names(&self.build_exe.to_string_lossy(), &self.game_exe.to_string_lossy());
+        let mut owned_pids: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut stopped = false;
         let mut settings_tampered: Option<String> = None;
@@ -735,6 +720,19 @@ impl Flight {
             tokio::select! {
                 result = child.wait() => break result.ok().and_then(|status| status.code()).unwrap_or(-1),
                 _ = tick.tick() => {
+                    if let Some(rpid) = runner_pid {
+                        let names = tracked_names.clone();
+                        if let Ok(found) = tokio::task::spawn_blocking(move || {
+                            let snap = memguard::process_snapshot();
+                            memguard::tree_targets(&snap, rpid, &names)
+                        }).await {
+                            for pid in found {
+                                if pid != rpid {
+                                    owned_pids.insert(pid);
+                                }
+                            }
+                        }
+                    }
                     if settings_tampered.is_none() {
                         if let Some(expected) = &settings_sha256 {
                             let (runs_dir_chk, settings_chk, expected_chk) = (runs_dir.clone(), settings.to_path_buf(), expected.clone());
@@ -801,8 +799,12 @@ impl Flight {
         if let Some(load) = load { let _ = tokio::task::spawn_blocking(move || load.stop()).await; }
         for task in [stdout_task, stderr_task].into_iter().flatten() { let _ = tokio::time::timeout(Duration::from_secs(5), task).await; }
         {
-            let (build_exe, sink) = (self.build_exe.clone(), self.sink.clone());
-            let _ = tokio::task::spawn_blocking(move || ensure_build_closed(&build_exe, which, &*sink)).await;
+            let (names, sink) = (tracked_names.clone(), self.sink.clone());
+            let mut owned = owned_pids;
+            let cleanup = tokio::task::spawn_blocking(move || {
+                ensure_runner_tree_closed(runner_pid, &names, &mut owned, which, &*sink)
+            }).await.map_err(|err| err.to_string())?;
+            cleanup?;
         }
 
         let exit_note = self.backend.explain_exit(exit).filter(|_| exit != 0 && !self.aborted());
@@ -1958,13 +1960,16 @@ mod tests {
     }
 
     #[test]
-    fn lingering_build_image_filters_shells_and_matches_tasklist_csv() {
-        assert_eq!(lingering_build_image(Path::new(r"D:\builds\leila\target\release\leila.exe")), Some("leila.exe".into()));
-        assert_eq!(lingering_build_image(Path::new("cmd.exe")), None);
-        assert_eq!(lingering_build_image(Path::new("powershell.exe")), None);
-        let csv = "\"leila.exe\",\"12345\",\"Console\",\"1\",\"4,120,000 K\"\r\n";
-        assert!(tasklist_csv_has_image(csv, "leila.exe"));
-        assert!(tasklist_csv_has_image(csv, "LEILA.EXE"));
-        assert!(!tasklist_csv_has_image("INFO: No tasks are running which match the specified criteria.\r\n", "leila.exe"));
+    fn runner_tree_cleanup_ignores_unrelated_instances_with_same_exe_name() {
+        let snapshot = vec![
+            memguard::ProcInfo { pid: 100, parent_pid: 1, name: "meridian-runner.exe".into() },
+            memguard::ProcInfo { pid: 200, parent_pid: 100, name: "leila.exe".into() },
+            memguard::ProcInfo { pid: 300, parent_pid: 1, name: "leila.exe".into() },
+        ];
+        let mut owned = std::collections::BTreeSet::new();
+        collect_runner_owned_pids(&snapshot, 100, &["leila.exe".into()], &mut owned);
+        assert!(owned.contains(&200), "runner child must be tracked");
+        assert!(!owned.contains(&300), "separate user game session must not be touched");
+        assert!(!owned.contains(&100), "runner pid itself is excluded");
     }
 }
