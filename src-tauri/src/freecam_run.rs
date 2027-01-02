@@ -190,6 +190,98 @@ fn prefix_env_names_to_clear<K: AsRef<std::ffi::OsStr>, V>(
         .collect()
 }
 
+/// Returns the build executable's image name when it is a real build binary
+/// that should be verified closed after a flight ends.
+fn lingering_build_image(build_exe: &Path) -> Option<String> {
+    let name = build_exe.file_name()?.to_string_lossy().trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    const IGNORED: [&str; 9] = [
+        "cmd.exe", "powershell.exe", "pwsh.exe", "sh", "bash", "echo", "true", "false", "meridian.exe",
+    ];
+    if IGNORED.contains(&lower.as_str()) {
+        return None;
+    }
+    Some(name)
+}
+
+#[cfg(any(windows, test))]
+fn tasklist_csv_has_image(output: &str, image: &str) -> bool {
+    output.lines().any(|line| {
+        let first = line.trim().split(',').next().unwrap_or("").trim().trim_matches('"');
+        first.eq_ignore_ascii_case(image)
+    })
+}
+
+#[cfg(windows)]
+fn is_image_running(image: &str) -> bool {
+    let filter = format!("IMAGENAME eq {image}");
+    let out = no_window(&mut std::process::Command::new(hw_meta::system_binary("tasklist.exe")))
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+        .output();
+    match out {
+        Ok(o) => tasklist_csv_has_image(&String::from_utf8_lossy(&o.stdout), image),
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn is_image_running(image: &str) -> bool {
+    std::process::Command::new("pgrep")
+        .args(["-x", image])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Ensures no lingering build process from a finished warm-up or measured flight
+/// stays alive to overlap with the next run.
+fn ensure_build_closed(build_exe: &Path, which: &str, sink: &dyn EventSink) {
+    if !build_exe.is_file() {
+        return;
+    }
+    let Some(image) = lingering_build_image(build_exe) else {
+        return;
+    };
+    if !is_image_running(&image) {
+        return;
+    }
+    let grace_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < grace_deadline {
+        std::thread::sleep(Duration::from_millis(500));
+        if !is_image_running(&image) {
+            return;
+        }
+    }
+    log(
+        sink,
+        "stderr",
+        format!("Freecam: {image} stayed open after the {which} flight ended; closing it before continuing."),
+    );
+    #[cfg(windows)]
+    {
+        let _ = no_window(&mut std::process::Command::new(hw_meta::system_binary("taskkill.exe")))
+            .args(["/F", "/T", "/IM", &image])
+            .output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("pkill")
+            .args(["-9", "-x", &image])
+            .output();
+    }
+    let kill_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < kill_deadline {
+        std::thread::sleep(Duration::from_millis(250));
+        if !is_image_running(&image) {
+            return;
+        }
+    }
+}
+
 /// Lowercase SHA-256 of the enforced `settings.ini` prepared for a flight.
 fn enforced_settings_sha256(settings_dir: &Path) -> Option<String> {
     let path = settings_dir.join("settings.ini");
@@ -708,6 +800,10 @@ impl Flight {
         if let Some(guard) = guard { let _ = tokio::task::spawn_blocking(move || guard.stop()).await; }
         if let Some(load) = load { let _ = tokio::task::spawn_blocking(move || load.stop()).await; }
         for task in [stdout_task, stderr_task].into_iter().flatten() { let _ = tokio::time::timeout(Duration::from_secs(5), task).await; }
+        {
+            let (build_exe, sink) = (self.build_exe.clone(), self.sink.clone());
+            let _ = tokio::task::spawn_blocking(move || ensure_build_closed(&build_exe, which, &*sink)).await;
+        }
 
         let exit_note = self.backend.explain_exit(exit).filter(|_| exit != 0 && !self.aborted());
         if let Some(meaning) = exit_note {
@@ -1859,5 +1955,16 @@ mod tests {
         assert_eq!(receipt["settings_enforced"], json!(false));
         assert_eq!(receipt["comparable"], json!(false));
         assert_eq!(summary["check"]["valid"], json!(false));
+    }
+
+    #[test]
+    fn lingering_build_image_filters_shells_and_matches_tasklist_csv() {
+        assert_eq!(lingering_build_image(Path::new(r"D:\builds\leila\target\release\leila.exe")), Some("leila.exe".into()));
+        assert_eq!(lingering_build_image(Path::new("cmd.exe")), None);
+        assert_eq!(lingering_build_image(Path::new("powershell.exe")), None);
+        let csv = "\"leila.exe\",\"12345\",\"Console\",\"1\",\"4,120,000 K\"\r\n";
+        assert!(tasklist_csv_has_image(csv, "leila.exe"));
+        assert!(tasklist_csv_has_image(csv, "LEILA.EXE"));
+        assert!(!tasklist_csv_has_image("INFO: No tasks are running which match the specified criteria.\r\n", "leila.exe"));
     }
 }
